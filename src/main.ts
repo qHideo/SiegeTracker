@@ -3,6 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 interface SlugEntry {
   display?: string;
   slug?: string;
+  started_at?: string;
+  ended_at?: string;
+  color?: string;
+  side?: "attacker" | "defender";
 }
 
 interface Config {
@@ -27,12 +31,21 @@ interface RankRecord {
   rank_points: number;
   max_rank: string;
   max_rank_points: number;
+  rank_position?: number | null;
+  max_rank_position?: number | null;
 }
 
 interface ModeRecord {
   matches: number;
   wins: number;
   losses: number;
+  draws?: number;
+  abandons?: number;
+  kills?: number;
+  deaths?: number;
+  assists?: number;
+  headshots?: number;
+  hs?: number;
   wr: number;
   kd: number;
   kpm: number;
@@ -57,6 +70,7 @@ interface Profile {
   level: number;
   hs: number;
   ranked_season_records?: Record<string, RankRecord>;
+  ranked_solo_season_records?: Record<string, RankRecord>;
   season_mode_records?: Record<string, Record<string, ModeRecord>>;
   bans?: Ban[];
   external_bans?: ExternalBan[];
@@ -71,12 +85,21 @@ interface MatchSummary {
   kills: number;
   deaths: number;
   outcome: string;
+  team?: number;
+  assists?: number;
+  headshots?: number;
+  rounds?: number;
+  round_wins?: number;
+  round_losses?: number;
+  opening_kills?: number;
+  opening_deaths?: number;
 }
 
 interface Match {
   id: string;
   map: string;
   mode: string;
+  playlist?: string;
   ended_at: string;
   scores: number[];
   player_summary: MatchSummary;
@@ -93,18 +116,6 @@ interface Session {
   losses: number;
   abandons: number;
   top_rank_position?: number | null;
-}
-
-interface Summary {
-  matches: number;
-  wins: number;
-  losses: number;
-  draws: number;
-  abandons: number;
-  kills: number;
-  deaths: number;
-  streak: number;
-  rank_points_delta: number;
 }
 
 interface RoundPlayer {
@@ -155,6 +166,8 @@ interface Operator {
   losses: number;
   kills: number;
   deaths: number;
+  assists?: number;
+  headshots?: number;
 }
 
 interface LeaderboardEntry {
@@ -187,7 +200,59 @@ interface Notice {
   deaths: number;
 }
 
+interface Bundle {
+  platform: string;
+  username: string;
+  profile: Profile;
+  matches: Match[];
+  operators: Operator[];
+  sessions: Session[];
+}
+
+type DashTab = "overview" | "matches" | "operators" | "maps";
+type OperatorSide = "all" | "attacker" | "defender";
+
+interface DashState {
+  season: string;
+  playlist: string;
+  map: string;
+  tab: DashTab;
+  side: OperatorSide;
+}
+
+interface MatchTotals {
+  matches: number;
+  wins: number;
+  losses: number;
+  kills: number;
+  deaths: number;
+  wr: number;
+  kd: number;
+}
+
+interface MapStats {
+  map: string;
+  matches: number;
+  wins: number;
+  losses: number;
+  kills: number;
+  deaths: number;
+  wr: number;
+  kd: number;
+}
+
 let config: Config | null = null;
+let bundle: Bundle | null = null;
+let bundleAt: number | null = null;
+let dash: DashState = {
+  season: "",
+  playlist: "ranked",
+  map: "all",
+  tab: "overview",
+  side: "all",
+};
+
+const LAST_SEARCH_KEY = "siege-tracker:last-search";
 
 function esc(value: unknown): string {
   return String(value ?? "").replace(
@@ -283,132 +348,617 @@ function sortedSessions(sessions: Session[]): Session[] {
   return [...sessions].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
 }
 
-function rpChart(sessions: Session[]): string {
-  const points = sortedSessions(sessions).filter(
-    (session): session is Session & { rank_points: number } =>
-      typeof session.rank_points === "number",
-  );
-  if (points.length < 2) {
-    return `<div class="empty">Play another ranked session to see the progression line.</div>`;
+function updatedLabel(): string {
+  if (!bundleAt) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - bundleAt) / 1000));
+  if (seconds < 30) return "Updated just now";
+  if (seconds < 3600) return `Updated ${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `Updated ${Math.floor(seconds / 3600)}h ago`;
+  return `Updated ${Math.floor(seconds / 86400)}d ago`;
+}
+
+function rememberSearch(platform: string, username: string): void {
+  try {
+    localStorage.setItem(LAST_SEARCH_KEY, JSON.stringify({ platform, username }));
+  } catch {
+    // Storage can be unavailable; the app works without it.
+  }
+}
+
+function restoreSearch(): { platform: string; username: string } | null {
+  try {
+    const raw = localStorage.getItem(LAST_SEARCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { platform?: unknown; username?: unknown };
+    if (typeof parsed.platform === "string" && typeof parsed.username === "string" && parsed.username) {
+      return { platform: parsed.platform, username: parsed.username };
+    }
+  } catch {
+    // Ignore unreadable or corrupt entries.
+  }
+  return null;
+}
+
+/* ---- Dashboard data ---- */
+
+function playlistLabel(value: string): string {
+  const names: Record<string, string> = {
+    all: "All playlists",
+    ranked: "Ranked",
+    "ranked-solo": "Ranked Solo/Duo",
+    "quick-match": "Quick Match",
+    unranked: "Unranked",
+  };
+  return names[value] ?? label(config?.playlists, value);
+}
+
+function playlistModes(playlist: string, seasonSlug: string): string[] {
+  const records = bundle?.profile.season_mode_records?.[seasonSlug] ?? {};
+  if (playlist === "all") return Object.keys(records);
+  if (playlist === "ranked") return ["ranked-bomb"];
+  if (playlist === "ranked-solo") return ["ranked-solo-bomb"];
+  return Object.keys(records).filter((mode) => mode.startsWith(`${playlist}-`));
+}
+
+function seasonStats(seasonSlug: string, playlist: string): ModeRecord | null {
+  const records = bundle?.profile.season_mode_records?.[seasonSlug];
+  if (!records) return null;
+  const modes = playlistModes(playlist, seasonSlug).filter((mode) => records[mode]);
+  if (modes.length === 0) return null;
+
+  let matches = 0;
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  let abandons = 0;
+  let kills = 0;
+  let deaths = 0;
+  let assists = 0;
+  let headshots = 0;
+  let kpm = 0;
+  for (const mode of modes) {
+    const record = records[mode]!;
+    matches += record.matches ?? 0;
+    wins += record.wins ?? 0;
+    losses += record.losses ?? 0;
+    draws += record.draws ?? 0;
+    abandons += record.abandons ?? 0;
+    kills += record.kills ?? 0;
+    deaths += record.deaths ?? 0;
+    assists += record.assists ?? 0;
+    headshots += record.headshots ?? 0;
+    kpm += (record.kpm ?? 0) * (record.matches ?? 0);
+  }
+
+  const decided = wins + losses;
+  return {
+    matches,
+    wins,
+    losses,
+    draws,
+    abandons,
+    kills,
+    deaths,
+    assists,
+    headshots,
+    // stats.cc counts only decided matches: abandons and draws do not lower the rate.
+    wr: decided > 0 ? (wins / decided) * 100 : 0,
+    kd: deaths > 0 ? kills / deaths : kills,
+    kpm: matches > 0 ? kpm / matches : 0,
+    hs: kills > 0 ? (headshots / kills) * 100 : 0,
+  };
+}
+
+function orderedSeasons(): { slug: string; display: string; startedAt: number }[] {
+  const profile = bundle?.profile;
+  const recorded = new Set<string>();
+  for (const key of Object.keys(profile?.ranked_season_records ?? {})) recorded.add(key);
+  for (const key of Object.keys(profile?.ranked_solo_season_records ?? {})) recorded.add(key);
+  for (const key of Object.keys(profile?.season_mode_records ?? {})) recorded.add(key);
+
+  const pool = config?.seasons ?? {};
+  const rows = Object.keys(pool)
+    .filter((slug) => recorded.has(slug))
+    .map((slug) => ({
+      slug,
+      display: pool[slug]?.display ?? prettify(slug),
+      startedAt: Date.parse(pool[slug]?.started_at ?? "") || 0,
+    }));
+
+  const current = season();
+  if (current && !rows.some((row) => row.slug === current)) {
+    rows.push({ slug: current, display: seasonLabel(current), startedAt: 0 });
+  }
+
+  rows.sort((a, b) => b.startedAt - a.startedAt);
+  return rows;
+}
+
+function previousSeasonSlug(seasonSlug: string, playlist: string): string | null {
+  const rows = orderedSeasons();
+  const index = rows.findIndex((row) => row.slug === seasonSlug);
+  for (let cursor = index + 1; cursor < rows.length; cursor += 1) {
+    if (seasonStats(rows[cursor]!.slug, playlist)) return rows[cursor]!.slug;
+  }
+  return null;
+}
+
+function playlistChoices(): { value: string; label: string }[] {
+  const choices = [
+    { value: "all", label: "All playlists" },
+    { value: "ranked", label: "Ranked" },
+    { value: "ranked-solo", label: "Ranked Solo/Duo" },
+    { value: "quick-match", label: "Quick Match" },
+    { value: "unranked", label: "Unranked" },
+  ];
+  return choices.filter((choice) => choice.value === "all" || seasonStats(dash.season, choice.value));
+}
+
+function rankFor(seasonSlug: string, playlist: string): RankRecord | undefined {
+  const profile = bundle?.profile;
+  if (playlist === "ranked-solo") return profile?.ranked_solo_season_records?.[seasonSlug];
+  if (playlist === "all") {
+    return (
+      profile?.ranked_season_records?.[seasonSlug] ??
+      profile?.ranked_solo_season_records?.[seasonSlug]
+    );
+  }
+  if (playlist === "ranked") return profile?.ranked_season_records?.[seasonSlug];
+  return undefined;
+}
+
+function operatorMeta(slug: string): SlugEntry | undefined {
+  return config?.operators?.[slug];
+}
+
+function operatorSide(slug: string): "attacker" | "defender" | null {
+  const side = operatorMeta(slug)?.side;
+  return side === "attacker" || side === "defender" ? side : null;
+}
+
+function operatorColor(slug: string): string {
+  const color = operatorMeta(slug)?.color ?? "";
+  return /^#[0-9a-f]{3,8}$/i.test(color) ? color : "#8b97ab";
+}
+
+function operatorNumbers(operator: Operator): { rounds: number; wr: number; kd: number } {
+  const rounds = operator.rounds_played || operator.wins + operator.losses;
+  const kd = operator.deaths > 0 ? operator.kills / operator.deaths : operator.kills;
+  return { rounds, wr: rounds > 0 ? (operator.wins / rounds) * 100 : 0, kd };
+}
+
+function matchDelta(match: Match): number | null {
+  return match.ranked_session?.rank_points_delta ?? match.ranked_solo_session?.rank_points_delta ?? null;
+}
+
+function matchTotals(matches: Match[]): MatchTotals {
+  let wins = 0;
+  let losses = 0;
+  let kills = 0;
+  let deaths = 0;
+  for (const match of matches) {
+    const outcome = match.player_summary.outcome;
+    if (outcome === "win") wins += 1;
+    else if (outcome === "loss") losses += 1;
+    kills += match.player_summary.kills ?? 0;
+    deaths += match.player_summary.deaths ?? 0;
+  }
+  const decided = wins + losses;
+  return {
+    matches: matches.length,
+    wins,
+    losses,
+    kills,
+    deaths,
+    wr: decided > 0 ? (wins / decided) * 100 : 0,
+    kd: deaths > 0 ? kills / deaths : kills,
+  };
+}
+
+function filteredMatches(): Match[] {
+  const matches = bundle?.matches ?? [];
+  return dash.map === "all" ? matches : matches.filter((match) => match.map === dash.map);
+}
+
+function mapStats(matches: Match[]): MapStats[] {
+  const groups = new Map<string, Match[]>();
+  for (const match of matches) {
+    const list = groups.get(match.map) ?? [];
+    list.push(match);
+    groups.set(match.map, list);
+  }
+  return [...groups.entries()].map(([map, list]) => {
+    const totals = matchTotals(list);
+    return { map, ...totals };
+  });
+}
+
+function groupPlaySessions(matches: Match[], gapMinutes = 180): Match[][] {
+  const sorted = [...matches].sort((a, b) => Date.parse(a.ended_at) - Date.parse(b.ended_at));
+  const groups: Match[][] = [];
+  for (const match of sorted) {
+    const current = groups[groups.length - 1];
+    const previous = current?.[current.length - 1];
+    if (previous && Date.parse(match.ended_at) - Date.parse(previous.ended_at) <= gapMinutes * 60_000) {
+      current!.push(match);
+    } else {
+      groups.push([match]);
+    }
+  }
+  return groups;
+}
+
+/* ---- Charts ---- */
+
+function trendChart(values: number[], tone: "rp" | "kd"): string {
+  if (values.length < 2) {
+    return `<div class="empty">Not enough data for a trend yet.</div>`;
   }
 
   const width = 780;
-  const height = 190;
-  const padX = 38;
-  const padY = 24;
-  const values = points.map((session) => session.rank_points);
+  const height = 180;
+  const padX = 36;
+  const padY = 22;
   let min = Math.min(...values);
   let max = Math.max(...values);
   if (min === max) {
-    min -= 50;
-    max += 50;
+    min -= 1;
+    max += 1;
   }
 
-  const x = (index: number): number => padX + (index * (width - padX * 2)) / (points.length - 1);
+  const x = (index: number): number => padX + (index * (width - padX * 2)) / (values.length - 1);
   const y = (value: number): number =>
     height - padY - ((value - min) / (max - min)) * (height - padY * 2);
 
   const line = values
     .map((value, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)},${y(value).toFixed(1)}`)
     .join(" ");
-  const area = `${line} L${x(points.length - 1).toFixed(1)},${height - padY} L${padX},${height - padY} Z`;
+  const area = `${line} L${x(values.length - 1).toFixed(1)},${height - padY} L${padX},${height - padY} Z`;
   const dots = values
     .map((value, index) => `<circle cx="${x(index).toFixed(1)}" cy="${y(value).toFixed(1)}" r="3.5" />`)
     .join("");
 
+  return `<svg class="trend-chart ${tone}" viewBox="0 0 ${width} ${height}" role="img">
+      <path class="trend-area" d="${area}" />
+      <path class="trend-line" d="${line}" />
+      ${dots}
+    </svg>`;
+}
+
+function rpPanel(): string {
+  const points = sortedSessions(bundle?.sessions ?? []).filter(
+    (session): session is Session & { rank_points: number } =>
+      typeof session.rank_points === "number",
+  );
+  if (points.length < 2) {
+    return `<div class="panel">
+      <div class="panel-head"><h3>Rank points</h3></div>
+      <div class="empty">Play another ranked session to see the progression line.</div>
+    </div>`;
+  }
+
+  const values = points.map((session) => session.rank_points);
   const first = points[0]!;
   const last = points[points.length - 1]!;
   const change = last.rank_points - first.rank_points;
 
-  return `
-    <div class="chart-head">
-      <span>${points.length} sessions</span>
+  return `<div class="panel">
+    <div class="panel-head">
+      <h3>Rank points</h3>
       <span class="delta ${change >= 0 ? "positive" : "negative"}">${change >= 0 ? "+" : ""}${Math.round(change)} RP</span>
     </div>
-    <svg class="rp-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Rank points over the season">
-      <path class="rp-area" d="${area}" />
-      <path class="rp-line" d="${line}" />
-      ${dots}
-    </svg>
+    ${trendChart(values, "rp")}
     <div class="chart-axis">
       <span>${esc(label(config?.ranks, first.rank))} · ${int(first.rank_points)} RP</span>
       <span>${esc(label(config?.ranks, last.rank))} · ${int(last.rank_points)} RP</span>
+    </div>
+    <span class="chart-note">${points.length} sessions</span>
+  </div>`;
+}
+
+function kdPanel(): string {
+  const matches = [...filteredMatches()].sort(
+    (a, b) => Date.parse(a.ended_at) - Date.parse(b.ended_at),
+  );
+  const values = matches.map((match) =>
+    match.player_summary.deaths > 0
+      ? match.player_summary.kills / match.player_summary.deaths
+      : match.player_summary.kills,
+  );
+  if (values.length < 2) {
+    return `<div class="panel">
+      <div class="panel-head"><h3>K/D by match</h3></div>
+      <div class="empty">Play another match to see a K/D trend.</div>
     </div>`;
-}
-
-interface MapRow {
-  map: string;
-  matches: number;
-  wr: number;
-}
-
-function mapBreakdown(matches: Match[], since: number): { best?: MapRow; worst?: MapRow } {
-  const stats = new Map<string, { wins: number; losses: number }>();
-  for (const match of matches) {
-    if (Date.parse(match.ended_at) < since) continue;
-    const outcome = match.player_summary.outcome;
-    if (outcome !== "win" && outcome !== "loss") continue;
-    const row = stats.get(match.map) ?? { wins: 0, losses: 0 };
-    if (outcome === "win") row.wins += 1;
-    else row.losses += 1;
-    stats.set(match.map, row);
   }
 
-  const rows: MapRow[] = [...stats.entries()].map(([map, row]) => ({
-    map,
-    matches: row.wins + row.losses,
-    wr: (row.wins / (row.wins + row.losses)) * 100,
-  }));
-  if (rows.length === 0) return {};
-  rows.sort((a, b) => b.wr - a.wr);
-  return { best: rows[0], worst: rows.length > 1 ? rows[rows.length - 1] : undefined };
+  const first = matches[0]!;
+  const last = matches[matches.length - 1]!;
+  const latest = values[values.length - 1]!;
+  const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+
+  return `<div class="panel">
+    <div class="panel-head">
+      <h3>K/D by match</h3>
+      <span class="delta ${latest >= average ? "positive" : "negative"}">${num(latest)} latest</span>
+    </div>
+    ${trendChart(values, "kd")}
+    <div class="chart-axis">
+      <span>${new Date(first.ended_at).toLocaleDateString()}</span>
+      <span>${new Date(last.ended_at).toLocaleDateString()}</span>
+    </div>
+    <span class="chart-note">${values.length} recent matches · average ${num(average)}</span>
+  </div>`;
 }
 
-function sessionRecap(
-  sessions: Session[],
-  summary: Summary | null,
-  matches: Match[],
-): string {
-  const sorted = sortedSessions(sessions);
-  const latest = sorted[sorted.length - 1];
-  if (!latest) {
-    return `<div class="panel"><h3>Last session</h3><div class="empty">No ranked sessions recorded this season.</div></div>`;
+/* ---- Panels ---- */
+
+function lastSessionPanel(): string {
+  const groups = groupPlaySessions(filteredMatches());
+  const group = groups[groups.length - 1];
+  if (!group) {
+    return `<div class="panel">
+      <div class="panel-head"><h3>Last session</h3></div>
+      <div class="empty">No matches recorded this season.</div>
+    </div>`;
   }
 
-  const maps = mapBreakdown(matches, Date.parse(latest.created_at));
-  const kd =
-    summary && summary.deaths > 0
-      ? summary.kills / summary.deaths
-      : summary
-        ? summary.kills
-        : null;
-  const delta = latest.rank_points_delta ?? summary?.rank_points_delta ?? null;
+  const totals = matchTotals(group);
+  const deltas = group
+    .map(matchDelta)
+    .filter((value): value is number => value !== null);
+  const delta = deltas.length > 0 ? deltas.reduce((sum, value) => sum + value, 0) : null;
+  const maps = [...mapStats(group)].sort((a, b) => b.wr - a.wr);
+  const best = maps[0];
+  const worst = maps.length > 1 ? maps[maps.length - 1] : undefined;
+  const first = group[0]!;
+  const last = group[group.length - 1]!;
+  const range =
+    first === last
+      ? new Date(first.ended_at).toLocaleString()
+      : `${new Date(first.ended_at).toLocaleDateString()} · ${new Date(first.ended_at).toLocaleTimeString()} – ${new Date(last.ended_at).toLocaleTimeString()}`;
 
-  return `
-    <div class="panel">
-      <h3>Last session · ${new Date(latest.created_at).toLocaleString()}</h3>
-      <div class="grid">
-        <div class="stat-card"><span>Record</span><strong>${latest.wins}–${latest.losses}</strong><em>${latest.abandons} abandoned</em></div>
-        <div class="stat-card"><span>RP change</span><strong class="delta ${delta && delta > 0 ? "positive" : delta && delta < 0 ? "negative" : ""}">${delta === null ? "—" : `${delta > 0 ? "+" : ""}${Math.round(delta)}`}</strong></div>
-        <div class="stat-card"><span>Matches</span><strong>${summary ? int(summary.matches) : latest.wins + latest.losses}</strong><em>${summary ? `streak ${summary.streak}` : ""}</em></div>
-        <div class="stat-card"><span>K/D</span><strong>${kd === null ? "—" : num(kd)}</strong><em>${summary ? `${int(summary.kills)}/${int(summary.deaths)}` : ""}</em></div>
-        <div class="stat-card"><span>Best map</span><strong>${maps.best ? esc(label(config?.maps, maps.best.map)) : "—"}</strong><em>${maps.best ? `${pct(maps.best.wr)} · ${maps.best.matches} matches` : ""}</em></div>
-        <div class="stat-card"><span>Worst map</span><strong>${maps.worst ? esc(label(config?.maps, maps.worst.map)) : "—"}</strong><em>${maps.worst ? `${pct(maps.worst.wr)} · ${maps.worst.matches} matches` : ""}</em></div>
+  return `<div class="panel">
+    <div class="panel-head"><h3>Last session</h3><span class="muted small">${esc(range)}</span></div>
+    <div class="stat-grid compact">
+      <div class="stat-card"><span>Record</span><strong>${totals.wins}–${totals.losses}</strong><em>${totals.matches} matches</em></div>
+      <div class="stat-card"><span>RP change</span><strong class="delta ${delta !== null && delta > 0 ? "positive" : delta !== null && delta < 0 ? "negative" : ""}">${delta === null ? "—" : `${delta > 0 ? "+" : ""}${Math.round(delta)}`}</strong><em>${delta === null ? "no ranked matches" : "this session"}</em></div>
+      <div class="stat-card"><span>K/D</span><strong>${num(totals.kd)}</strong><em>${int(totals.kills)}/${int(totals.deaths)}</em></div>
+      <div class="stat-card"><span>Best map</span><strong>${best ? esc(label(config?.maps, best.map)) : "—"}</strong><em>${best ? `${pct(best.wr)} · ${best.matches} matches` : ""}</em></div>
+      <div class="stat-card"><span>Worst map</span><strong>${worst ? esc(label(config?.maps, worst.map)) : "—"}</strong><em>${worst ? `${pct(worst.wr)} · ${worst.matches} matches` : ""}</em></div>
+      <div class="stat-card"><span>Win rate</span><strong>${pct(totals.wr)}</strong><em>${totals.wins}W ${totals.losses}L</em></div>
+    </div>
+  </div>`;
+}
+
+function operatorMini(operator: Operator): string {
+  const stats = operatorNumbers(operator);
+  return `<div class="op-mini" style="--op-color: ${operatorColor(operator.operator)}">
+    <strong>${esc(label(config?.operators, operator.operator))}</strong>
+    <small>${int(stats.rounds)} rounds · ${pct(stats.wr)} WR · ${num(stats.kd)} K/D</small>
+  </div>`;
+}
+
+function operatorSplit(): string {
+  const operators = bundle?.operators ?? [];
+  const attack = operators
+    .filter((operator) => operatorSide(operator.operator) === "attacker")
+    .sort((a, b) => b.rounds_played - a.rounds_played)
+    .slice(0, 3);
+  const defense = operators
+    .filter((operator) => operatorSide(operator.operator) === "defender")
+    .sort((a, b) => b.rounds_played - a.rounds_played)
+    .slice(0, 3);
+
+  const column = (title: string, list: Operator[]): string => `<div class="op-column">
+      <h4>${title}</h4>
+      ${list.map(operatorMini).join("") || '<div class="empty small">No rounds recorded.</div>'}
+    </div>`;
+
+  return `<div class="op-split">${column("Attackers", attack)}${column("Defenders", defense)}</div>`;
+}
+
+function topMapsPanel(limit = 4): string {
+  const rows = [...mapStats(filteredMatches())]
+    .sort((a, b) => b.matches - a.matches || b.wr - a.wr)
+    .slice(0, limit);
+  if (rows.length === 0) {
+    return `<div class="empty">No matches recorded yet.</div>`;
+  }
+  return rows
+    .map(
+      (row) => `<div class="map-row">
+        <div class="map-name">${esc(label(config?.maps, row.map))}<small>${row.matches} match${row.matches === 1 ? "" : "es"}</small></div>
+        <div class="wr-bar"><span style="width: ${Math.max(0, Math.min(100, row.wr)).toFixed(1)}%"></span></div>
+        <div class="map-figures"><strong>${pct(row.wr)}</strong><small>${num(row.kd)} K/D</small></div>
+      </div>`,
+    )
+    .join("");
+}
+
+function matchRow(match: Match): string {
+  const summary = match.player_summary;
+  const delta = matchDelta(match);
+  // Show the player's team first, whichever side the API recorded them on.
+  const own = summary.team === 1 ? (match.scores[1] ?? 0) : (match.scores[0] ?? 0);
+  const other = summary.team === 1 ? (match.scores[0] ?? 0) : (match.scores[1] ?? 0);
+  const score = `${own}–${other}`;
+  const deltaClass = delta && delta > 0 ? "positive" : delta && delta < 0 ? "negative" : "";
+  return `<div class="match-row clickable" data-match-id="${esc(match.id)}">
+    <div class="outcome ${esc(summary.outcome)}"></div>
+    <div class="match-main">
+      <strong>${esc(label(config?.maps, match.map))} · ${esc(label(config?.modes, match.mode))}</strong>
+      <small>${esc(label(config?.profile_match_outcomes, summary.outcome))} · ${new Date(match.ended_at).toLocaleString()}</small>
+    </div>
+    <div class="match-side">
+      <strong>${summary.kills} / ${summary.deaths}</strong>
+      <span>${score}${delta === null ? "" : ` · <span class="delta ${deltaClass}">${delta > 0 ? "+" : ""}${Math.round(delta)} RP</span>`}</span>
+    </div>
+  </div>`;
+}
+
+function matchList(matches: Match[]): string {
+  return matches.length
+    ? matches.map(matchRow).join("")
+    : `<div class="empty">No matches recorded yet.</div>`;
+}
+
+function statCards(): string {
+  const mapFiltered = dash.map !== "all";
+  let matches = 0;
+  let wr = 0;
+  let kd = 0;
+  let kills = 0;
+  let deaths = 0;
+  let kpm: number | null = null;
+  let note = "";
+
+  if (mapFiltered) {
+    const totals = matchTotals(filteredMatches());
+    matches = totals.matches;
+    wr = totals.wr;
+    kd = totals.kd;
+    kills = totals.kills;
+    deaths = totals.deaths;
+    note = `${esc(label(config?.maps, dash.map))} · last ${matches} ranked`;
+  } else {
+    const record = seasonStats(dash.season, dash.playlist);
+    if (record) {
+      matches = record.matches;
+      wr = record.wr;
+      kd = record.kd;
+      kills = record.kills ?? Math.round((record.deaths ?? 0) * record.kd);
+      deaths = record.deaths ?? 0;
+      kpm = record.kpm;
+      note = `${esc(seasonLabel(dash.season))} · ${esc(playlistLabel(dash.playlist))}`;
+    } else {
+      note = "No recorded season stats";
+    }
+  }
+
+  const previous = mapFiltered ? null : previousSeasonSlug(dash.season, dash.playlist);
+  const prev = previous ? seasonStats(previous, dash.playlist) : null;
+
+  const trend = (current: number, last: number | undefined, format: (value: number) => string): string => {
+    if (last === undefined) return esc(note);
+    const up = current >= last;
+    return `<span class="trend ${up ? "up" : "down"}">${up ? "▲" : "▼"}</span> ${format(last)} last season`;
+  };
+
+  return `<div class="stat-grid">
+    <div class="stat-card big"><span>Matches played</span><strong>${int(matches)}</strong><em>${prev ? trend(matches, prev.matches, int) : esc(note)}</em></div>
+    <div class="stat-card big"><span>Win rate</span><strong>${pct(wr)}</strong><em>${prev ? trend(wr, prev.wr, (value) => pct(value)) : esc(note)}</em></div>
+    <div class="stat-card big"><span>K/D ratio</span><strong>${num(kd)}</strong><em>${kpm !== null && !prev ? `${num(kpm, 1)} KPM` : prev ? trend(kd, prev.kd, (value) => num(value)) : esc(note)}</em></div>
+    <div class="stat-card big"><span>Kills</span><strong>${int(kills)}</strong><em>${int(deaths)} deaths</em></div>
+  </div>`;
+}
+
+function overviewTab(): string {
+  const recent = filteredMatches().slice(0, 5);
+  return `${statCards()}
+    <div class="chart-grid">${rpPanel()}${kdPanel()}</div>
+    ${lastSessionPanel()}
+    <div class="split-grid">
+      <div class="panel">
+        <div class="panel-head"><h3>Most played operators</h3><button class="link-button" data-tab="operators">View all</button></div>
+        ${operatorSplit()}
+        <span class="chart-note">Career totals · all playlists</span>
       </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Top maps</h3><button class="link-button" data-tab="maps">View all</button></div>
+        <div class="map-list">${topMapsPanel()}</div>
+        <span class="chart-note">From your recent matches</span>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>Recent matches</h3><button class="link-button" data-tab="matches">View all</button></div>
+      ${matchList(recent)}
     </div>`;
 }
 
-function renderProfile(
-  profile: Profile,
-  matches: Match[],
-  operators: Operator[],
-  sessions: Session[],
-  summary: Summary | null,
-): void {
-  const container = document.querySelector<HTMLDivElement>("#profile")!;
-  const recent = matches.slice(0, 8);
-  const rank = currentRank(profile);
-  const mode = currentMode(profile);
+function matchesTab(): string {
+  const matches = filteredMatches();
+  const filterNote = dash.map === "all" ? "" : ` · ${esc(label(config?.maps, dash.map))}`;
+  return `<div class="panel">
+    <div class="panel-head"><h3>Recent matches</h3><span class="muted small">${matches.length} shown${filterNote}</span></div>
+    ${matchList(matches)}
+  </div>`;
+}
+
+function operatorsTab(): string {
+  const side = dash.side;
+  const operators = (bundle?.operators ?? [])
+    .filter((operator) => side === "all" || operatorSide(operator.operator) === side)
+    .sort((a, b) => b.rounds_played - a.rounds_played);
+
+  const chips: { value: OperatorSide; label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "attacker", label: "Attackers" },
+    { value: "defender", label: "Defenders" },
+  ];
+
+  const rows = operators
+    .map((operator) => {
+      const stats = operatorNumbers(operator);
+      const hs = operator.kills > 0 ? ((operator.headshots ?? 0) / operator.kills) * 100 : null;
+      return `<tr>
+        <td class="op-name"><span class="op-dot" style="--op-color: ${operatorColor(operator.operator)}"></span>${esc(label(config?.operators, operator.operator))}</td>
+        <td>${esc(operatorSide(operator.operator) === "attacker" ? "Attack" : operatorSide(operator.operator) === "defender" ? "Defence" : "—")}</td>
+        <td>${int(stats.rounds)}</td>
+        <td>${operator.wins}–${operator.losses}</td>
+        <td>${pct(stats.wr)}</td>
+        <td>${num(stats.kd)}</td>
+        <td>${hs === null ? "—" : pct(hs)}</td>
+      </tr>`;
+    })
+    .join("");
+
+  return `<div class="panel">
+    <div class="panel-head">
+      <h3>Operators</h3>
+      <div class="chips">${chips
+        .map(
+          (chip) =>
+            `<button class="chip ${chip.value === side ? "active" : ""}" data-side="${chip.value}">${chip.label}</button>`,
+        )
+        .join("")}</div>
+    </div>
+    <p class="muted small">Career totals from stats.cc across all playlists.</p>
+    ${
+      rows
+        ? `<table class="data-table">
+            <thead><tr><th>Operator</th><th>Side</th><th>Rounds</th><th>W–L</th><th>WR</th><th>K/D</th><th>HS</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>`
+        : `<div class="empty">No operator rounds recorded.</div>`
+    }
+  </div>`;
+}
+
+function mapsTab(): string {
+  const rows = [...mapStats(filteredMatches())].sort((a, b) => b.matches - a.matches || b.wr - a.wr);
+  return `<div class="panel">
+    <div class="panel-head"><h3>Maps</h3><span class="muted small">From your recent matches</span></div>
+    <table class="data-table">
+      <thead><tr><th>Map</th><th>Matches</th><th>W–L</th><th>Win rate</th><th>K/D</th></tr></thead>
+      <tbody>
+        ${rows
+          .map(
+            (row) => `<tr>
+              <td class="op-name">${esc(label(config?.maps, row.map))}</td>
+              <td>${row.matches}</td>
+              <td>${row.wins}–${row.losses}</td>
+              <td><div class="wr-bar inline"><span style="width: ${Math.max(0, Math.min(100, row.wr)).toFixed(1)}%"></span></div> ${pct(row.wr)}</td>
+              <td>${num(row.kd)}</td>
+            </tr>`,
+          )
+          .join("") || `<tr><td colspan="5"><div class="empty">No matches recorded yet.</div></td></tr>`}
+      </tbody>
+    </table>
+  </div>`;
+}
+
+function banBanner(profile: Profile): string {
   const activeBans = (profile.bans ?? []).filter(
     (ban) => !ban.expired_at || Date.parse(ban.expired_at) > Date.now(),
   );
@@ -416,115 +966,163 @@ function renderProfile(
   const flagged = Boolean(
     profile.is_cheating_banned || profile.is_cheating_flagged || activeBans.length || thirdParty.length,
   );
+  if (!flagged) return "";
+  const text = [
+    activeBans.length ? `${activeBans.length} active Ubisoft ban${activeBans.length === 1 ? "" : "s"}` : null,
+    thirdParty.length ? `${thirdParty.length} third-party ban${thirdParty.length === 1 ? "" : "s"}` : null,
+    profile.is_cheating_banned ? "Ubisoft cheating ban" : null,
+    profile.is_cheating_flagged ? "Third-party cheating flag" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return `<div class="ban-banner flagged">${esc(text)}</div>`;
+}
 
-  const banText = flagged
-    ? [
-        activeBans.length ? `${activeBans.length} active Ubisoft ban${activeBans.length === 1 ? "" : "s"}` : null,
-        thirdParty.length ? `${thirdParty.length} third-party ban${thirdParty.length === 1 ? "" : "s"}` : null,
-        profile.is_cheating_banned ? "Ubisoft cheating ban" : null,
-        profile.is_cheating_flagged ? "Third-party cheating flag" : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "No active bans on record.";
+function renderDashboard(): void {
+  const container = document.querySelector<HTMLDivElement>("#profile");
+  if (!container || !bundle) return;
 
-  const matchRows = recent.length
-    ? recent
-        .map((match) => {
-          const summary = match.player_summary;
-          const delta =
-            match.ranked_session?.rank_points_delta ??
-            match.ranked_solo_session?.rank_points_delta ??
-            null;
-          const score = `${match.scores[0] ?? 0}–${match.scores[1] ?? 0}`;
-          const deltaClass = delta && delta > 0 ? "positive" : delta && delta < 0 ? "negative" : "";
-          return `
-            <div class="match-row clickable" data-match-id="${esc(match.id)}">
-              <div class="outcome ${esc(summary.outcome)}"></div>
-              <div class="match-main">
-                <strong>${esc(label(config?.maps, match.map))} · ${esc(label(config?.modes, match.mode))}</strong>
-                <small>${esc(label(config?.profile_match_outcomes, summary.outcome))} · ${new Date(match.ended_at).toLocaleString()}</small>
-              </div>
-              <div class="match-side">
-                <strong>${summary.kills} / ${summary.deaths}</strong>
-                <span>${score}${delta === null ? "" : ` · <span class="delta ${deltaClass}">${delta > 0 ? "+" : ""}${Math.round(delta)} RP</span>`}</span>
-              </div>
-            </div>`;
-        })
-        .join("")
-    : `<div class="empty">No ranked matches recorded yet.</div>`;
+  const seasons = orderedSeasons();
+  if (!seasons.some((row) => row.slug === dash.season)) {
+    dash.season = seasons[0]?.slug ?? season();
+  }
 
-  const operatorRows = operators.length
-    ? [...operators]
-        .sort((a, b) => b.rounds_played - a.rounds_played)
-        .slice(0, 8)
-        .map((operator) => {
-          const rounds = operator.wins + operator.losses;
-          const winRate = rounds > 0 ? (operator.wins / rounds) * 100 : null;
-          const kd = operator.deaths === 0 ? operator.kills : operator.kills / operator.deaths;
-          return `
-            <div class="operator">
-              <strong>${esc(label(config?.operators, operator.operator))}</strong>
-              <small>${int(operator.rounds_played)} rounds · K/D ${num(kd)} · WR ${pct(winRate)}</small>
-            </div>`;
-        })
-        .join("")
-    : `<div class="empty">No operator stats this season.</div>`;
+  const playlists = playlistChoices();
+  if (!playlists.some((choice) => choice.value === dash.playlist)) {
+    dash.playlist = playlists.find((choice) => choice.value === "ranked")?.value ?? "all";
+  }
+
+  const maps = [...new Set((bundle.matches ?? []).map((match) => match.map))].sort((a, b) =>
+    label(config?.maps, a).localeCompare(label(config?.maps, b)),
+  );
+  if (dash.map !== "all" && !maps.includes(dash.map)) dash.map = "all";
+
+  const profile = bundle.profile;
+  const rank = rankFor(dash.season, dash.playlist);
+  const rankPlaylist = dash.playlist === "all" || dash.playlist === "ranked" || dash.playlist === "ranked-solo";
+  const seasonOptions = seasons
+    .map(
+      (row) =>
+        `<option value="${esc(row.slug)}"${row.slug === dash.season ? " selected" : ""}>${esc(row.display)}</option>`,
+    )
+    .join("");
+  const playlistOptions = playlists
+    .map(
+      (choice) =>
+        `<option value="${esc(choice.value)}"${choice.value === dash.playlist ? " selected" : ""}>${esc(choice.label)}</option>`,
+    )
+    .join("");
+  const mapOptions = [
+    `<option value="all"${dash.map === "all" ? " selected" : ""}>All maps</option>`,
+    ...maps.map(
+      (map) =>
+        `<option value="${esc(map)}"${map === dash.map ? " selected" : ""}>${esc(label(config?.maps, map))}</option>`,
+    ),
+  ].join("");
+
+  const tabs: { value: DashTab; label: string }[] = [
+    { value: "overview", label: "Overview" },
+    { value: "matches", label: "Matches" },
+    { value: "operators", label: "Operators" },
+    { value: "maps", label: "Maps" },
+  ];
+  const tabBar = tabs
+    .map(
+      (tab) =>
+        `<button class="tab" role="tab" aria-selected="${tab.value === dash.tab}" data-tab="${tab.value}">${tab.label}</button>`,
+    )
+    .join("");
+
+  const content =
+    dash.tab === "matches"
+      ? matchesTab()
+      : dash.tab === "operators"
+        ? operatorsTab()
+        : dash.tab === "maps"
+          ? mapsTab()
+          : overviewTab();
 
   container.innerHTML = `
     <div class="profile-head">
       <div class="profile-avatar">${esc(profile.username.slice(0, 1).toUpperCase())}</div>
       <div class="profile-identity">
         <h2>${esc(profile.username)}</h2>
-        <div class="sub">${esc(label(config?.platforms, profile.platform))} · Level ${int(profile.level)} · ${pct(profile.hs)} HS</div>
+        <div class="sub">${esc(label(config?.platforms, profile.platform))} · Level ${int(profile.level)} · ${pct(profile.hs)} HS${
+          profile.last_played_at ? ` · Last played ${new Date(profile.last_played_at).toLocaleDateString()}` : ""
+        }</div>
       </div>
       <div class="rank-pill">
-        <strong>${rank ? esc(label(config?.ranks, rank.rank)) : "Unranked"}</strong>
-        <span>${rank ? `${int(rank.rank_points)} RP` : "No ranked record"}</span>
+        <strong>${rank ? esc(label(config?.ranks, rank.rank)) : rankPlaylist ? "Unranked" : "No rank"}</strong>
+        <span>${
+          rank
+            ? `${int(rank.rank_points)} RP${rank.rank_position ? ` · #${int(rank.rank_position)}` : ""}`
+            : rankPlaylist
+              ? "No ranked record"
+              : "Unranked playlist"
+        }</span>
+      </div>
+      <div class="head-actions">
+        <span id="updated-at" class="updated">${esc(updatedLabel())}</span>
+        <button id="refresh-btn" class="ghost">Refresh</button>
+        <button id="track-btn" class="primary">Track player</button>
       </div>
     </div>
 
-    <div class="actions">
-      <button class="primary" id="track-btn">Track player</button>
+    ${banBanner(profile)}
+
+    <div class="filters">
+      <label class="filter"><span>Season</span><select id="dash-season">${seasonOptions}</select></label>
+      <label class="filter"><span>Playlist</span><select id="dash-playlist">${playlistOptions}</select></label>
+      <label class="filter"><span>Map</span><select id="dash-map">${mapOptions}</select></label>
+      <span class="filter-note">Match panels show your 20 most recent matches</span>
     </div>
 
-    <div class="grid">
-      <div class="stat-card"><span>Peak rank</span><strong>${rank ? esc(label(config?.ranks, rank.max_rank)) : "—"}</strong><em>${rank ? `${int(rank.max_rank_points)} RP` : ""}</em></div>
-      <div class="stat-card"><span>Matches</span><strong>${mode ? int(mode.matches) : "—"}</strong></div>
-      <div class="stat-card"><span>Win rate</span><strong>${mode ? pct(mode.wr) : "—"}</strong></div>
-      <div class="stat-card"><span>K/D</span><strong>${mode ? num(mode.kd) : "—"}</strong><em>${mode ? `${num(mode.kpm)} KPM` : ""}</em></div>
-      <div class="stat-card"><span>Season</span><strong>${esc(seasonLabel(season()))}</strong></div>
-      <div class="stat-card"><span>Last played</span><strong>${profile.last_played_at ? new Date(profile.last_played_at).toLocaleDateString() : "—"}</strong></div>
-    </div>
+    <div class="tabs" role="tablist">${tabBar}</div>
 
-    <div class="ban-banner ${flagged ? "flagged" : ""}">${esc(banText)}</div>
+    <div class="tab-content">${content}</div>`;
+}
 
-    <div class="panel">
-      <h3>RP progression</h3>
-      ${rpChart(sessions)}
-    </div>
+function bindDashboardEvents(): void {
+  const container = document.querySelector<HTMLDivElement>("#profile");
+  if (!container) return;
 
-    ${sessionRecap(sessions, summary, matches)}
-
-    <div class="panel">
-      <h3>Recent ranked matches</h3>
-      ${matchRows}
-    </div>
-
-    <div class="panel">
-      <h3>Top operators</h3>
-      <div class="operator-grid">${operatorRows}</div>
-    </div>
-  `;
-
-  container.querySelectorAll<HTMLElement>(".match-row[data-match-id]").forEach((row) => {
-    row.addEventListener("click", () => void openMatch(row.dataset.matchId ?? ""));
+  container.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const tabButton = target.closest<HTMLElement>("[data-tab]");
+    if (tabButton) {
+      dash.tab = (tabButton.dataset.tab ?? "overview") as DashTab;
+      renderDashboard();
+      return;
+    }
+    const sideButton = target.closest<HTMLElement>("[data-side]");
+    if (sideButton) {
+      dash.side = (sideButton.dataset.side ?? "all") as OperatorSide;
+      renderDashboard();
+      return;
+    }
+    if (target.closest("#refresh-btn")) {
+      void search(bundle?.platform ?? "pc", bundle?.username ?? "", { keep: true });
+      return;
+    }
+    if (target.closest("#track-btn") && bundle) {
+      void trackProfile(bundle.profile);
+      return;
+    }
+    const row = target.closest<HTMLElement>(".match-row[data-match-id]");
+    if (row) void openMatch(row.dataset.matchId ?? "");
   });
 
-  document.querySelector<HTMLButtonElement>("#track-btn")?.addEventListener("click", () => {
-    void trackProfile(profile);
+  container.addEventListener("change", (event) => {
+    const target = event.target as HTMLSelectElement;
+    if (target.id === "dash-season") dash.season = target.value;
+    else if (target.id === "dash-playlist") dash.playlist = target.value;
+    else if (target.id === "dash-map") dash.map = target.value;
+    else return;
+    renderDashboard();
   });
 }
+
+/* ---- Match detail ---- */
 
 function renderMatch(detail: MatchDetails): string {
   const names = new Map(detail.profiles.map((player) => [player.id, player.username]));
@@ -605,12 +1203,19 @@ async function openMatch(matchId: string): Promise<void> {
   }
 }
 
-async function search(platform: string, username: string): Promise<void> {
+/* ---- Search, tracked, leaderboard, compare ---- */
+
+async function search(
+  platform: string,
+  username: string,
+  options: { keep?: boolean } = {},
+): Promise<void> {
   const status = document.querySelector<HTMLParagraphElement>("#search-status")!;
   status.classList.remove("error");
-  status.textContent = "Loading…";
+  status.textContent = options.keep ? "Refreshing…" : "Loading…";
 
   try {
+    await ensureConfig();
     const profile = await invoke<Profile>("search_profile", { platform, username });
     const [matches, operators, sessions] = await Promise.all([
       invoke<Match[]>("get_matches", { profileId: profile.id, limit: 20 }).catch(() => []),
@@ -620,24 +1225,15 @@ async function search(platform: string, username: string): Promise<void> {
       ),
     ]);
 
-    let summary: Summary | null = null;
-    const sorted = sortedSessions(sessions);
-    const latest = sorted[sorted.length - 1];
-    if (latest) {
-      try {
-        summary = await invoke<Summary>("get_summary", {
-          profileId: profile.id,
-          startDate: latest.created_at,
-          endDate: new Date().toISOString(),
-          playlist: "ranked",
-        });
-      } catch {
-        summary = null;
-      }
+    bundle = { platform, username, profile, matches, operators, sessions };
+    bundleAt = Date.now();
+
+    if (!options.keep) {
+      dash = { season: season(), playlist: "ranked", map: "all", tab: "overview", side: "all" };
     }
 
-    await ensureConfig();
-    renderProfile(profile, matches, operators, sessions, summary);
+    renderDashboard();
+    rememberSearch(platform, username);
     status.textContent = "";
   } catch (error) {
     status.classList.add("error");
@@ -845,11 +1441,26 @@ function bindEvents(): void {
     if (event.target === matchModal) matchModal.hidden = true;
   });
 
+  bindDashboardEvents();
   bindSettings();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
   bindEvents();
-  void ensureConfig().then(() => refreshTracked());
+  void ensureConfig().then(() => {
+    void refreshTracked();
+    const last = restoreSearch();
+    if (last) {
+      const platformSelect = document.querySelector<HTMLSelectElement>("#platform");
+      const usernameInput = document.querySelector<HTMLInputElement>("#username");
+      if (platformSelect) platformSelect.value = last.platform;
+      if (usernameInput) usernameInput.value = last.username;
+      void search(last.platform, last.username);
+    }
+  });
   window.setInterval(() => void pollTracked(), 60_000);
+  window.setInterval(() => {
+    const element = document.querySelector<HTMLSpanElement>("#updated-at");
+    if (element) element.textContent = updatedLabel();
+  }, 30_000);
 });

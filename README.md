@@ -60,10 +60,15 @@ The NSIS installer is written under `src-tauri/target/release/bundle/nsis/`.
 
 ## Features
 
-- **Search** — rank and RP, peak rank, level, headshot %, season W/L, win rate,
-  K/D, KPM, recent ranked matches and top operators.
-- **RP progression** — a session-by-session rank-point chart for the season.
-- **Last session recap** — W/L, RP change, K/D, streak and best/worst map.
+- **Dashboard** — search a player and get season KPI cards (matches, win rate,
+  K/D, kills) with last-season comparisons, ranked-point progression, a K/D
+  trend chart, tabbed Overview / Matches / Operators / Maps views, and
+  season, playlist and map filters.
+- **Last session recap** — groups recent matches into play sessions and shows
+  W/L, RP change, K/D and best/worst map for the latest one.
+- **Most played operators** — attackers and defenders split by rounds, win
+  rate and K/D, plus side filters and full operator tables.
+- **Top maps** — win rate and K/D per map from your recent matches.
 - **Match detail** — click a match for the scoreboard, round results and kill feed.
 - **Compare** — two players side by side for the current season.
 - **Leaderboard** — top 10 by rank points, wins, kills, deaths, losses or abandons.

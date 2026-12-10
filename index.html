@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Siege Tracker</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">S</span>
+          <div class="brand-text">
+            <strong>SIEGE</strong>
+            <small>TRACKER</small>
+          </div>
+        </div>
+
+        <nav>
+          <button class="nav-item active" data-view="search">Search</button>
+          <button class="nav-item" data-view="tracked">
+            Tracked <span id="tracked-count" class="badge">0</span>
+          </button>
+          <button class="nav-item" data-view="leaderboard">Leaderboard</button>
+          <button class="nav-item" data-view="compare">Compare</button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <button id="settings-btn" class="ghost">Settings</button>
+          <button id="attribution" class="attribution">Powered by stats.cc</button>
+        </div>
+      </aside>
+
+      <main>
+        <section id="view-search" class="view active">
+          <header class="view-header">
+            <h1>Player search</h1>
+            <p>Rank, season stats, recent matches and operator breakdowns.</p>
+          </header>
+
+          <form id="search-form" class="search-row">
+            <select id="platform" aria-label="Platform">
+              <option value="pc">PC</option>
+              <option value="playstation">PlayStation</option>
+              <option value="xbox">Xbox</option>
+            </select>
+            <input
+              id="username"
+              placeholder="Current in-game username"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="submit" class="primary">Search</button>
+          </form>
+
+          <p id="search-status" class="status"></p>
+          <div id="profile"></div>
+        </section>
+
+        <section id="view-tracked" class="view">
+          <header class="view-header">
+            <h1>Tracked players</h1>
+            <p>Finished matches are checked every minute and announced on the desktop.</p>
+          </header>
+          <div id="tracked-list" class="tracked-list"></div>
+        </section>
+
+        <section id="view-leaderboard" class="view">
+          <header class="view-header">
+            <h1>Ranked leaderboard</h1>
+            <p>Top 10 on the current season's ranked board.</p>
+          </header>
+
+          <form id="leaderboard-form" class="search-row">
+            <select id="lb-stat" aria-label="Stat">
+              <option value="rp">Rank points</option>
+              <option value="wins">Wins</option>
+              <option value="kills">Kills</option>
+              <option value="deaths">Deaths</option>
+              <option value="losses">Losses</option>
+              <option value="abandons">Abandons</option>
+            </select>
+            <select id="lb-platform" aria-label="Platform">
+              <option value="all">All platforms</option>
+              <option value="pc">PC</option>
+              <option value="console">Console</option>
+            </select>
+            <button type="submit" class="primary">Load</button>
+          </form>
+
+          <p id="leaderboard-status" class="status"></p>
+          <div id="leaderboard-result"></div>
+        </section>
+
+        <section id="view-compare" class="view">
+          <header class="view-header">
+            <h1>Compare players</h1>
+            <p>Side-by-side ranked stats for the current season.</p>
+          </header>
+
+          <form id="compare-form" class="compare-row">
+            <select id="compare-platform" aria-label="Platform">
+              <option value="pc">PC</option>
+              <option value="playstation">PlayStation</option>
+              <option value="xbox">Xbox</option>
+            </select>
+            <input id="compare-a" placeholder="First player" autocomplete="off" />
+            <input id="compare-b" placeholder="Second player" autocomplete="off" />
+            <button type="submit" class="primary">Compare</button>
+          </form>
+
+          <p id="compare-status" class="status"></p>
+          <div id="compare-result"></div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <div id="settings-modal" class="modal" hidden>
+      <div class="modal-card">
+        <h2>Settings</h2>
+        <p class="muted">
+          The tracker reads stats through the proxy on the SiegeStats server. The stats.cc key never
+          leaves that server.
+        </p>
+        <label for="proxy-url">Proxy URL</label>
+        <input id="proxy-url" spellcheck="false" />
+        <div class="modal-actions">
+          <button id="settings-cancel" class="ghost">Cancel</button>
+          <button id="settings-save" class="primary">Save</button>
+        </div>
+        <p id="settings-status" class="status"></p>
+      </div>
+    </div>
+  </body>
+</html>

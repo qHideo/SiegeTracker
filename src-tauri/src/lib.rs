@@ -185,6 +185,44 @@ async fn get_operators(state: State<'_, AppState>, profile_id: String) -> Result
 }
 
 #[tauri::command]
+async fn get_sessions(
+    state: State<'_, AppState>,
+    profile_id: String,
+    playlist: String,
+) -> Result<Value, String> {
+    let path = format!(
+        "/api/profile/{}/sessions?playlist={}",
+        urlencoding::encode(&profile_id),
+        urlencoding::encode(&playlist)
+    );
+    proxy_get(&state, &path).await
+}
+
+#[tauri::command]
+async fn get_summary(
+    state: State<'_, AppState>,
+    profile_id: String,
+    start_date: String,
+    end_date: String,
+    playlist: String,
+) -> Result<Value, String> {
+    let path = format!(
+        "/api/profile/{}/summary?playlist={}&start_date={}&end_date={}",
+        urlencoding::encode(&profile_id),
+        urlencoding::encode(&playlist),
+        urlencoding::encode(&start_date),
+        urlencoding::encode(&end_date)
+    );
+    proxy_get(&state, &path).await
+}
+
+#[tauri::command]
+async fn get_match(state: State<'_, AppState>, match_id: String) -> Result<Value, String> {
+    let path = format!("/api/match/{}", urlencoding::encode(&match_id));
+    proxy_get(&state, &path).await
+}
+
+#[tauri::command]
 async fn compare_profiles(
     state: State<'_, AppState>,
     platform: String,
@@ -455,6 +493,9 @@ pub fn run() {
             search_profile,
             get_matches,
             get_operators,
+            get_sessions,
+            get_summary,
+            get_match,
             compare_profiles,
             get_leaderboard,
             get_config,

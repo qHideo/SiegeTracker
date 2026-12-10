@@ -18,6 +18,7 @@ interface Config {
   operators: Record<string, SlugEntry>;
   seasons: Record<string, SlugEntry>;
   platforms: Record<string, SlugEntry>;
+  playlists: Record<string, SlugEntry>;
   profile_match_outcomes: Record<string, SlugEntry>;
 }
 
@@ -81,6 +82,70 @@ interface Match {
   player_summary: MatchSummary;
   ranked_session?: { rank_points_delta?: number | null } | null;
   ranked_solo_session?: { rank_points_delta?: number | null } | null;
+}
+
+interface Session {
+  created_at: string;
+  rank: string;
+  rank_points?: number | null;
+  rank_points_delta?: number | null;
+  wins: number;
+  losses: number;
+  abandons: number;
+  top_rank_position?: number | null;
+}
+
+interface Summary {
+  matches: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  abandons: number;
+  kills: number;
+  deaths: number;
+  streak: number;
+  rank_points_delta: number;
+}
+
+interface RoundPlayer {
+  profile_id: string;
+  operator?: string | null;
+  kills: number;
+  deaths: number;
+  assists: number;
+  headshots: number;
+  opening_kills: number;
+  opening_deaths: number;
+  clutch: number;
+}
+
+interface Round {
+  index: number;
+  end_reason: string;
+  winner_team?: number | null;
+  scores: number[];
+  kill_feed: { killer_profile_id: string; victim_profile_id: string }[];
+  player_summaries: RoundPlayer[];
+}
+
+interface MatchDetails {
+  id: string;
+  map: string;
+  mode: string;
+  playlist: string;
+  ended_at: string;
+  scores: number[];
+  rounds: Round[];
+  profiles: { id: string; username: string; platform: string }[];
+  player_summaries: (MatchSummary & {
+    profile_id: string;
+    username: string;
+    team: number;
+    assists: number;
+    headshots: number;
+    opening_kills: number;
+    opening_deaths: number;
+  })[];
 }
 
 interface Operator {
@@ -214,8 +279,134 @@ function toast(message: string): void {
 
 let toastTimer: number | undefined;
 
-function renderProfile(profile: Profile, matches: Match[], operators: Operator[]): void {
+function sortedSessions(sessions: Session[]): Session[] {
+  return [...sessions].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+}
+
+function rpChart(sessions: Session[]): string {
+  const points = sortedSessions(sessions).filter(
+    (session): session is Session & { rank_points: number } =>
+      typeof session.rank_points === "number",
+  );
+  if (points.length < 2) {
+    return `<div class="empty">Play another ranked session to see the progression line.</div>`;
+  }
+
+  const width = 780;
+  const height = 190;
+  const padX = 38;
+  const padY = 24;
+  const values = points.map((session) => session.rank_points);
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (min === max) {
+    min -= 50;
+    max += 50;
+  }
+
+  const x = (index: number): number => padX + (index * (width - padX * 2)) / (points.length - 1);
+  const y = (value: number): number =>
+    height - padY - ((value - min) / (max - min)) * (height - padY * 2);
+
+  const line = values
+    .map((value, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)},${y(value).toFixed(1)}`)
+    .join(" ");
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${height - padY} L${padX},${height - padY} Z`;
+  const dots = values
+    .map((value, index) => `<circle cx="${x(index).toFixed(1)}" cy="${y(value).toFixed(1)}" r="3.5" />`)
+    .join("");
+
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  const change = last.rank_points - first.rank_points;
+
+  return `
+    <div class="chart-head">
+      <span>${points.length} sessions</span>
+      <span class="delta ${change >= 0 ? "positive" : "negative"}">${change >= 0 ? "+" : ""}${Math.round(change)} RP</span>
+    </div>
+    <svg class="rp-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="Rank points over the season">
+      <path class="rp-area" d="${area}" />
+      <path class="rp-line" d="${line}" />
+      ${dots}
+    </svg>
+    <div class="chart-axis">
+      <span>${esc(label(config?.ranks, first.rank))} · ${int(first.rank_points)} RP</span>
+      <span>${esc(label(config?.ranks, last.rank))} · ${int(last.rank_points)} RP</span>
+    </div>`;
+}
+
+interface MapRow {
+  map: string;
+  matches: number;
+  wr: number;
+}
+
+function mapBreakdown(matches: Match[], since: number): { best?: MapRow; worst?: MapRow } {
+  const stats = new Map<string, { wins: number; losses: number }>();
+  for (const match of matches) {
+    if (Date.parse(match.ended_at) < since) continue;
+    const outcome = match.player_summary.outcome;
+    if (outcome !== "win" && outcome !== "loss") continue;
+    const row = stats.get(match.map) ?? { wins: 0, losses: 0 };
+    if (outcome === "win") row.wins += 1;
+    else row.losses += 1;
+    stats.set(match.map, row);
+  }
+
+  const rows: MapRow[] = [...stats.entries()].map(([map, row]) => ({
+    map,
+    matches: row.wins + row.losses,
+    wr: (row.wins / (row.wins + row.losses)) * 100,
+  }));
+  if (rows.length === 0) return {};
+  rows.sort((a, b) => b.wr - a.wr);
+  return { best: rows[0], worst: rows.length > 1 ? rows[rows.length - 1] : undefined };
+}
+
+function sessionRecap(
+  sessions: Session[],
+  summary: Summary | null,
+  matches: Match[],
+): string {
+  const sorted = sortedSessions(sessions);
+  const latest = sorted[sorted.length - 1];
+  if (!latest) {
+    return `<div class="panel"><h3>Last session</h3><div class="empty">No ranked sessions recorded this season.</div></div>`;
+  }
+
+  const maps = mapBreakdown(matches, Date.parse(latest.created_at));
+  const kd =
+    summary && summary.deaths > 0
+      ? summary.kills / summary.deaths
+      : summary
+        ? summary.kills
+        : null;
+  const delta = latest.rank_points_delta ?? summary?.rank_points_delta ?? null;
+
+  return `
+    <div class="panel">
+      <h3>Last session · ${new Date(latest.created_at).toLocaleString()}</h3>
+      <div class="grid">
+        <div class="stat-card"><span>Record</span><strong>${latest.wins}–${latest.losses}</strong><em>${latest.abandons} abandoned</em></div>
+        <div class="stat-card"><span>RP change</span><strong class="delta ${delta && delta > 0 ? "positive" : delta && delta < 0 ? "negative" : ""}">${delta === null ? "—" : `${delta > 0 ? "+" : ""}${Math.round(delta)}`}</strong></div>
+        <div class="stat-card"><span>Matches</span><strong>${summary ? int(summary.matches) : latest.wins + latest.losses}</strong><em>${summary ? `streak ${summary.streak}` : ""}</em></div>
+        <div class="stat-card"><span>K/D</span><strong>${kd === null ? "—" : num(kd)}</strong><em>${summary ? `${int(summary.kills)}/${int(summary.deaths)}` : ""}</em></div>
+        <div class="stat-card"><span>Best map</span><strong>${maps.best ? esc(label(config?.maps, maps.best.map)) : "—"}</strong><em>${maps.best ? `${pct(maps.best.wr)} · ${maps.best.matches} matches` : ""}</em></div>
+        <div class="stat-card"><span>Worst map</span><strong>${maps.worst ? esc(label(config?.maps, maps.worst.map)) : "—"}</strong><em>${maps.worst ? `${pct(maps.worst.wr)} · ${maps.worst.matches} matches` : ""}</em></div>
+      </div>
+    </div>`;
+}
+
+function renderProfile(
+  profile: Profile,
+  matches: Match[],
+  operators: Operator[],
+  sessions: Session[],
+  summary: Summary | null,
+): void {
   const container = document.querySelector<HTMLDivElement>("#profile")!;
+  const recent = matches.slice(0, 8);
   const rank = currentRank(profile);
   const mode = currentMode(profile);
   const activeBans = (profile.bans ?? []).filter(
@@ -237,8 +428,8 @@ function renderProfile(profile: Profile, matches: Match[], operators: Operator[]
         .join(" · ")
     : "No active bans on record.";
 
-  const matchRows = matches.length
-    ? matches
+  const matchRows = recent.length
+    ? recent
         .map((match) => {
           const summary = match.player_summary;
           const delta =
@@ -248,7 +439,7 @@ function renderProfile(profile: Profile, matches: Match[], operators: Operator[]
           const score = `${match.scores[0] ?? 0}–${match.scores[1] ?? 0}`;
           const deltaClass = delta && delta > 0 ? "positive" : delta && delta < 0 ? "negative" : "";
           return `
-            <div class="match-row">
+            <div class="match-row clickable" data-match-id="${esc(match.id)}">
               <div class="outcome ${esc(summary.outcome)}"></div>
               <div class="match-main">
                 <strong>${esc(label(config?.maps, match.map))} · ${esc(label(config?.modes, match.mode))}</strong>
@@ -309,6 +500,13 @@ function renderProfile(profile: Profile, matches: Match[], operators: Operator[]
     <div class="ban-banner ${flagged ? "flagged" : ""}">${esc(banText)}</div>
 
     <div class="panel">
+      <h3>RP progression</h3>
+      ${rpChart(sessions)}
+    </div>
+
+    ${sessionRecap(sessions, summary, matches)}
+
+    <div class="panel">
       <h3>Recent ranked matches</h3>
       ${matchRows}
     </div>
@@ -319,9 +517,92 @@ function renderProfile(profile: Profile, matches: Match[], operators: Operator[]
     </div>
   `;
 
+  container.querySelectorAll<HTMLElement>(".match-row[data-match-id]").forEach((row) => {
+    row.addEventListener("click", () => void openMatch(row.dataset.matchId ?? ""));
+  });
+
   document.querySelector<HTMLButtonElement>("#track-btn")?.addEventListener("click", () => {
     void trackProfile(profile);
   });
+}
+
+function renderMatch(detail: MatchDetails): string {
+  const names = new Map(detail.profiles.map((player) => [player.id, player.username]));
+  const nameOf = (id: string): string => names.get(id) ?? id.slice(0, 8);
+  const score = `${detail.scores[0] ?? 0}–${detail.scores[1] ?? 0}`;
+
+  const teamBlocks = [0, 1]
+    .map((team) => {
+      const players = detail.player_summaries.filter((player) => player.team === team);
+      const rows = players
+        .map(
+          (player) => `<tr>
+            <td>${esc(player.username)}</td>
+            <td>${player.kills}</td>
+            <td>${player.deaths}</td>
+            <td>${player.assists}</td>
+            <td>${player.headshots}</td>
+            <td>${player.opening_kills}</td>
+          </tr>`,
+        )
+        .join("");
+      return `<div class="team-block">
+        <div class="team-title">Team ${team + 1} · ${detail.scores[team] ?? 0} rounds</div>
+        <table class="score-table">
+          <thead><tr><th>Player</th><th>K</th><th>D</th><th>A</th><th>HS</th><th>OK</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+    })
+    .join("");
+
+  const rounds = detail.rounds
+    .map((round) => {
+      const kills = round.kill_feed.length
+        ? round.kill_feed
+            .map(
+              (kill) =>
+                `<span>${esc(nameOf(kill.killer_profile_id))} <b>→</b> ${esc(nameOf(kill.victim_profile_id))}</span>`,
+            )
+            .join("")
+        : `<span class="muted">No kills recorded</span>`;
+      return `<div class="round-block">
+        <div class="round-head">
+          <strong>Round ${round.index + 1}</strong>
+          <span>${round.winner_team === null || round.winner_team === undefined ? "No winner" : `Team ${round.winner_team + 1}`} · ${esc(prettify(round.end_reason))}</span>
+        </div>
+        <div class="kill-feed">${kills}</div>
+      </div>`;
+    })
+    .join("");
+
+  return `
+    <div class="match-summary">
+      <div><span>Score</span><strong>${score}</strong></div>
+      <div><span>Played</span><strong>${new Date(detail.ended_at).toLocaleString()}</strong></div>
+      <div><span>Rounds</span><strong>${detail.rounds.length}</strong></div>
+      <div><span>Playlist</span><strong>${esc(label(config?.playlists, detail.playlist))}</strong></div>
+    </div>
+    <div class="scoreboard">${teamBlocks}</div>
+    <h3 class="section-title">Rounds</h3>
+    <div class="rounds-list">${rounds || '<div class="empty">No round data.</div>'}</div>`;
+}
+
+async function openMatch(matchId: string): Promise<void> {
+  if (!matchId) return;
+  const modal = document.querySelector<HTMLDivElement>("#match-modal")!;
+  const body = document.querySelector<HTMLDivElement>("#match-body")!;
+  const title = document.querySelector<HTMLHeadingElement>("#match-title")!;
+  title.textContent = "Match";
+  body.innerHTML = `<p class="status">Loading match…</p>`;
+  modal.hidden = false;
+  try {
+    const detail = await invoke<MatchDetails>("get_match", { matchId });
+    title.textContent = `${label(config?.maps, detail.map)} · ${label(config?.modes, detail.mode)}`;
+    body.innerHTML = renderMatch(detail);
+  } catch (error) {
+    body.innerHTML = `<p class="status error">${esc(String(error))}</p>`;
+  }
 }
 
 async function search(platform: string, username: string): Promise<void> {
@@ -331,12 +612,32 @@ async function search(platform: string, username: string): Promise<void> {
 
   try {
     const profile = await invoke<Profile>("search_profile", { platform, username });
-    const [matches, operators] = await Promise.all([
-      invoke<Match[]>("get_matches", { profileId: profile.id, limit: 8 }).catch(() => []),
+    const [matches, operators, sessions] = await Promise.all([
+      invoke<Match[]>("get_matches", { profileId: profile.id, limit: 20 }).catch(() => []),
       invoke<Operator[]>("get_operators", { profileId: profile.id }).catch(() => []),
+      invoke<Session[]>("get_sessions", { profileId: profile.id, playlist: "ranked" }).catch(
+        () => [],
+      ),
     ]);
+
+    let summary: Summary | null = null;
+    const sorted = sortedSessions(sessions);
+    const latest = sorted[sorted.length - 1];
+    if (latest) {
+      try {
+        summary = await invoke<Summary>("get_summary", {
+          profileId: profile.id,
+          startDate: latest.created_at,
+          endDate: new Date().toISOString(),
+          playlist: "ranked",
+        });
+      } catch {
+        summary = null;
+      }
+    }
+
     await ensureConfig();
-    renderProfile(profile, matches, operators);
+    renderProfile(profile, matches, operators, sessions, summary);
     status.textContent = "";
   } catch (error) {
     status.classList.add("error");
@@ -534,6 +835,14 @@ function bindEvents(): void {
 
   document.querySelector<HTMLButtonElement>("#attribution")?.addEventListener("click", () => {
     void invoke("open_statscc");
+  });
+
+  const matchModal = document.querySelector<HTMLDivElement>("#match-modal")!;
+  document.querySelector<HTMLButtonElement>("#match-close")?.addEventListener("click", () => {
+    matchModal.hidden = true;
+  });
+  matchModal.addEventListener("click", (event) => {
+    if (event.target === matchModal) matchModal.hidden = true;
   });
 
   bindSettings();

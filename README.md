@@ -75,7 +75,12 @@ The NSIS installer is written under `src-tauri/target/release/bundle/nsis/`.
 - **Ban check** — active Ubisoft bans, third-party bans and cheat flags.
 - **Tracked players** — stored locally; checked every minute for a finished match,
   with a desktop notification and an in-app toast.
-- **Settings** — proxy URL, stored in the app data directory.
+- **In-game overlay** — `Ctrl+Shift+S` toggles a click-through panel over the
+  game with your rank, season record and a squad list built from Tracked
+  players. It refreshes when shown. Set your own platform and username under
+  Settings. The overlay is a separate always-on-top window: no injection, no
+  game memory reads, no input automation.
+- **Settings** — proxy URL and overlay profile, stored in the app data directory.
 
 ## Notes
 
@@ -88,3 +93,8 @@ The NSIS installer is written under `src-tauri/target/release/bundle/nsis/`.
 - stats.cc attribution is required on Free/sandbox plans. Do not remove the
   "Powered by stats.cc" footer or use the stats.cc name/logo in the app's name,
   icon or advertising.
+- The overlay draws a normal always-on-top window. Run Siege in borderless or
+  windowed mode; exclusive fullscreen hides it. Third-party overlays can still
+  run into anti-cheat or competitive-integrity rules — stats.cc is whitelisted
+  and this app is not. Treat it as a casual tool and check Ubisoft's current
+  policy before using it in ranked.

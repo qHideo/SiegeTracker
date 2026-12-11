@@ -1,11 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow};
+use tauri_plugin_global_shortcut::{
+  Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 use tauri_plugin_notification::NotificationExt;
 
 const DEFAULT_PROXY: &str = "http://172.255.203.137:19325";
@@ -21,6 +25,21 @@ impl Default for Settings {
             proxy_url: DEFAULT_PROXY.to_string(),
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct OverlaySettings {
+  self_platform: String,
+  self_username: String,
+}
+
+impl Default for OverlaySettings {
+  fn default() -> Self {
+    Self {
+      self_platform: "pc".to_string(),
+      self_username: String::new(),
+    }
+  }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -53,6 +72,7 @@ struct MatchNotice {
 struct AppState {
     client: reqwest::Client,
     settings: Mutex<Settings>,
+    overlay: Mutex<OverlaySettings>,
     tracked: Mutex<Vec<Tracked>>,
     data_dir: PathBuf,
 }
@@ -131,6 +151,89 @@ fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<(), S
     Ok(())
 }
 
+/* ---- Overlay ---- */
+
+static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn get_overlay_settings(state: State<'_, AppState>) -> Result<OverlaySettings, String> {
+    Ok(state
+        .overlay
+        .lock()
+        .map_err(|_| "overlay settings lock poisoned".to_string())?
+        .clone())
+}
+
+#[tauri::command]
+fn save_overlay_settings(
+    state: State<'_, AppState>,
+    settings: OverlaySettings,
+) -> Result<(), String> {
+    let platform = settings.self_platform.trim().to_lowercase();
+    if !matches!(platform.as_str(), "pc" | "playstation" | "xbox") {
+        return Err("The platform must be pc, playstation or xbox".to_string());
+    }
+    let normalized = OverlaySettings {
+        self_platform: platform,
+        self_username: settings.self_username.trim().to_string(),
+    };
+    write_json(&state.data_dir.join("overlay.json"), &normalized)?;
+    *state
+        .overlay
+        .lock()
+        .map_err(|_| "overlay settings lock poisoned".to_string())? = normalized;
+    Ok(())
+}
+
+fn position_overlay(window: &WebviewWindow) {
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return;
+    };
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    let origin = monitor.position();
+    let extent = monitor.size();
+    let margin = 24i32;
+    let x = origin.x + extent.width as i32 - size.width as i32 - margin;
+    let y = origin.y + margin;
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+fn apply_overlay_visibility(window: &WebviewWindow, visible: bool) {
+    let _ = if visible { window.show() } else { window.hide() };
+}
+
+fn set_overlay_visible(app: &AppHandle, visible: bool) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        return;
+    };
+    if visible {
+        position_overlay(&window);
+        let _ = window.set_ignore_cursor_events(true);
+    }
+    apply_overlay_visibility(&window, visible);
+    OVERLAY_VISIBLE.store(visible, Ordering::Relaxed);
+    if visible {
+        let _ = app.emit("overlay-shown", ());
+    }
+}
+
+fn toggle_overlay_window(app: &AppHandle) {
+    let visible = OVERLAY_VISIBLE.load(Ordering::Relaxed);
+    set_overlay_visible(app, !visible);
+}
+
+#[tauri::command]
+fn toggle_overlay(app: AppHandle) {
+    toggle_overlay_window(&app);
+}
+
+#[tauri::command]
+fn overlay_is_visible() -> bool {
+    OVERLAY_VISIBLE.load(Ordering::Relaxed)
+}
+
 async fn search_profile_inner(
     state: &AppState,
     platform: &str,
@@ -164,6 +267,15 @@ async fn get_matches_inner(
         limit.clamp(1, 20)
     );
     proxy_get(state, &path).await
+}
+
+#[tauri::command]
+async fn get_profile(state: State<'_, AppState>, profile_id: String) -> Result<Value, String> {
+    let path = format!(
+        "/api/profile/{}",
+        urlencoding::encode(&profile_id)
+    );
+    proxy_get(&state, &path).await
 }
 
 #[tauri::command]
@@ -463,11 +575,22 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle_overlay_window(app);
+                    }
+                })
+                .build(),
+        )
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             fs::create_dir_all(&data_dir)?;
 
             let settings = read_json::<Settings>(&data_dir.join("settings.json"))
+                .unwrap_or_default();
+            let overlay = read_json::<OverlaySettings>(&data_dir.join("overlay.json"))
                 .unwrap_or_default();
             let tracked = read_json::<TrackedFile>(&data_dir.join("tracked.json"))
                 .map(|file| file.players)
@@ -481,16 +604,32 @@ pub fn run() {
             app.manage(AppState {
                 client,
                 settings: Mutex::new(settings),
+                overlay: Mutex::new(overlay),
                 tracked: Mutex::new(tracked),
                 data_dir,
             });
+
+            let shortcut =
+                Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS);
+            if let Err(error) = app.global_shortcut().register(shortcut) {
+                eprintln!("Could not register the overlay shortcut: {error}");
+            }
+
+            if let Some(window) = app.get_webview_window("overlay") {
+                let _ = window.set_ignore_cursor_events(true);
+            }
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            get_overlay_settings,
+            save_overlay_settings,
+            toggle_overlay,
+            overlay_is_visible,
             search_profile,
+            get_profile,
             get_matches,
             get_operators,
             get_sessions,

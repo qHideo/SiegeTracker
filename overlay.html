@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SiegeTracker Overlay</title>
+    <link rel="stylesheet" href="/src/overlay.css" />
+    <script type="module" src="/src/overlay.ts" defer></script>
+  </head>
+
+  <body>
+    <div class="overlay" role="region" aria-label="SiegeTracker in-game overlay">
+      <header class="ov-head">
+        <span class="ov-brand">SIEGETRACKER <em>OVERLAY</em></span>
+        <span class="ov-hint">CTRL + SHIFT + S</span>
+      </header>
+
+      <div id="ov-self" class="ov-self"></div>
+      <div id="ov-squad" class="ov-squad" aria-live="polite"></div>
+      <footer class="ov-foot">
+        <span id="ov-updated">—</span>
+        <span>REFRESHES WHEN SHOWN</span>
+      </footer>
+    </div>
+  </body>
+</html>

@@ -29,6 +29,7 @@
         </nav>
 
         <div class="sidebar-footer">
+          <button id="overlay-btn" class="ghost">Overlay · Ctrl+Shift+S</button>
           <button id="settings-btn" class="ghost">Settings</button>
           <button id="attribution" class="attribution">Powered by stats.cc</button>
         </div>
@@ -139,6 +140,24 @@
         </p>
         <label for="proxy-url">Proxy URL</label>
         <input id="proxy-url" spellcheck="false" />
+
+        <hr class="settings-rule" />
+        <h3 class="settings-subtitle">In-game overlay</h3>
+        <p class="muted">
+          Ctrl+Shift+S toggles a click-through panel over the game. Players in Tracked appear in its
+          squad list. Run Siege in borderless mode so the panel shows above it. This is a separate
+          always-on-top window: it does not inject into or read the game.
+        </p>
+        <label for="overlay-platform">Your platform</label>
+        <select id="overlay-platform">
+          <option value="pc">PC</option>
+          <option value="playstation">PlayStation</option>
+          <option value="xbox">Xbox</option>
+        </select>
+        <label for="overlay-username">Your username</label>
+        <input id="overlay-username" placeholder="Current in-game username" autocomplete="off" spellcheck="false" />
+        <p class="muted">Leave the username empty to show only the squad list.</p>
+
         <div class="modal-actions">
           <button id="settings-cancel" class="ghost">Cancel</button>
           <button id="settings-save" class="primary">Save</button>

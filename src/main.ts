@@ -200,6 +200,11 @@ interface Notice {
   deaths: number;
 }
 
+interface OverlaySettings {
+  self_platform: string;
+  self_username: string;
+}
+
 interface Bundle {
   platform: string;
   username: string;
@@ -1375,12 +1380,23 @@ function switchView(view: string): void {
 function bindSettings(): void {
   const modal = document.querySelector<HTMLDivElement>("#settings-modal")!;
   const input = document.querySelector<HTMLInputElement>("#proxy-url")!;
+  const overlayPlatform = document.querySelector<HTMLSelectElement>("#overlay-platform")!;
+  const overlayUsername = document.querySelector<HTMLInputElement>("#overlay-username")!;
   const status = document.querySelector<HTMLParagraphElement>("#settings-status")!;
 
   document.querySelector<HTMLButtonElement>("#settings-btn")?.addEventListener("click", async () => {
-    const settings = await invoke<{ proxy_url: string }>("get_settings");
+    const [settings, overlay] = await Promise.all([
+      invoke<{ proxy_url: string }>("get_settings"),
+      invoke<OverlaySettings>("get_overlay_settings").catch(() => ({
+        self_platform: "pc",
+        self_username: "",
+      })),
+    ]);
     input.value = settings.proxy_url;
+    overlayPlatform.value = overlay.self_platform;
+    overlayUsername.value = overlay.self_username;
     status.textContent = "";
+    status.classList.remove("error");
     modal.hidden = false;
   });
 
@@ -1391,10 +1407,16 @@ function bindSettings(): void {
   document.querySelector<HTMLButtonElement>("#settings-save")?.addEventListener("click", async () => {
     try {
       await invoke("save_settings", { settings: { proxy_url: input.value.trim() } });
+      await invoke("save_overlay_settings", {
+        settings: {
+          self_platform: overlayPlatform.value,
+          self_username: overlayUsername.value.trim(),
+        },
+      });
       status.classList.remove("error");
       status.textContent = "Saved.";
       modal.hidden = true;
-      toast("Proxy URL saved.");
+      toast("Settings saved.");
     } catch (error) {
       status.classList.add("error");
       status.textContent = String(error);
@@ -1427,6 +1449,10 @@ function bindEvents(): void {
 
   document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((button) => {
     button.addEventListener("click", () => switchView(button.dataset.view ?? "search"));
+  });
+
+  document.querySelector<HTMLButtonElement>("#overlay-btn")?.addEventListener("click", () => {
+    void invoke("toggle_overlay");
   });
 
   document.querySelector<HTMLButtonElement>("#attribution")?.addEventListener("click", () => {

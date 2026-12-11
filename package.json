@@ -1,7 +1,7 @@
 {
   "name": "siege-tracker",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Rainbow Six Siege stats tracker powered by stats.cc",
   "type": "module",
   "scripts": {

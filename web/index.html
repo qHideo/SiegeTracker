@@ -1813,7 +1813,17 @@
     svg.append(svgEl("path", { d: areaPath, class: `area-${options.tone}` }));
     svg.append(svgEl("path", { d: linePath, class: `line-${options.tone}` }));
 
-    const labelIndices = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+    // Pick up to three evenly spaced points that fall on distinct dates, so a
+    // short window of sessions does not repeat the same day three times.
+    const uniqueIndices = [];
+    for (let index = 0; index < points.length; index += 1) {
+      if (uniqueIndices.length === 0 || points[index].label !== points[uniqueIndices[uniqueIndices.length - 1]].label) {
+        uniqueIndices.push(index);
+      }
+    }
+    const labelIndices = uniqueIndices.length <= 3
+      ? uniqueIndices
+      : [uniqueIndices[0], uniqueIndices[Math.floor((uniqueIndices.length - 1) / 2)], uniqueIndices[uniqueIndices.length - 1]];
     for (const index of labelIndices) {
       const text = svgEl("text", {
         x: Math.min(width - margin.right, Math.max(margin.left, x(index))),

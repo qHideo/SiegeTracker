@@ -1,0 +1,2509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SiegeTracker Web</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="SiegeTracker Web is a Rainbow Six Siege player dashboard. Search a player, then read season KPIs, rank-point and K/D charts, operator and map breakdowns, and recent match results. It shows clearly marked sample data until a stats.cc proxy is connected. Dark tactical styling with amber highlights; a browser version of the SiegeTracker desktop app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Dashboard: warm-paper light theme, deep-navy dark theme, amber accent,
+     condensed display type over a mono data layer. */
+  :root {
+    --bg: #f2eee4;
+    --bg-deep: #e8e1d2;
+    --surface: #faf8f1;
+    --surface-2: #efe9dc;
+    --ink: #18202b;
+    --muted: #5f6a78;
+    --faint: #667080;
+    --line: #d8d0bf;
+    --line-strong: #c4baa5;
+    --accent: #965400;
+    --accent-bright: #a85f00;
+    --accent-wash: #f0e2c6;
+    --on-accent: #fff8ec;
+    --series-rp: #b06a08;
+    --series-kd: #2563b8;
+    --win: #0f7a56;
+    --loss: #c62f42;
+    --abandon: #7a7466;
+    --shadow: 0 18px 40px rgba(50, 40, 20, 0.1);
+    --hatch: rgba(24, 32, 43, 0.035);
+    --font-display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+    --font-body: "Barlow", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", "Cascadia Mono", ui-monospace, monospace;
+    color-scheme: light;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #080b10;
+      --bg-deep: #05070a;
+      --surface: #101620;
+      --surface-2: #151d2a;
+      --ink: #edf1f7;
+      --muted: #939fb1;
+      --faint: #8592a6;
+      --line: #222c3b;
+      --line-strong: #324054;
+      --accent: #f0a63a;
+      --accent-bright: #ffc267;
+      --accent-wash: rgba(240, 166, 58, 0.12);
+      --on-accent: #17120a;
+      --series-rp: #d98a24;
+      --series-kd: #4f8fe0;
+      --win: #3dd6a0;
+      --loss: #ef4b5c;
+      --abandon: #6e7a8c;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      --hatch: rgba(255, 255, 255, 0.035);
+      color-scheme: dark;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #080b10;
+    --bg-deep: #05070a;
+    --surface: #101620;
+    --surface-2: #151d2a;
+    --ink: #edf1f7;
+    --muted: #939fb1;
+    --faint: #8592a6;
+    --line: #222c3b;
+    --line-strong: #324054;
+    --accent: #f0a63a;
+    --accent-bright: #ffc267;
+    --accent-wash: rgba(240, 166, 58, 0.12);
+    --on-accent: #17120a;
+    --series-rp: #d98a24;
+    --series-kd: #4f8fe0;
+    --win: #3dd6a0;
+    --loss: #ef4b5c;
+    --abandon: #6e7a8c;
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    --hatch: rgba(255, 255, 255, 0.035);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 88px;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 400 15px/1.55 var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--bg);
+    z-index: 60;
+    pointer-events: none;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .skip {
+    position: absolute;
+    left: 16px;
+    top: -60px;
+    z-index: 100;
+    padding: 10px 14px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .skip:focus { top: 12px; }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .gutter {
+    width: 100%;
+    max-width: 1280px;
+    margin-inline: auto;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+
+  /* ---- Top bar ---- */
+
+  .topbar {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 40;
+    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .topbar-inner {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px 22px;
+    min-height: 64px;
+    min-width: 0;
+    padding-block: 10px;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink);
+    text-decoration: none;
+    flex: none;
+  }
+
+  .brand-mark {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--accent);
+  }
+
+  .brand-mark svg { width: 100%; height: 100%; }
+
+  .brand-name {
+    font: 700 16px/1 var(--font-display);
+    letter-spacing: 0.14em;
+  }
+
+  .brand-name small {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font: 500 8px/1 var(--font-mono);
+    letter-spacing: 0.26em;
+  }
+
+  .main-nav {
+    display: flex;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .nav-link {
+    padding: 8px 11px;
+    color: var(--muted);
+    font: 500 12px/1 var(--font-mono);
+    letter-spacing: 0.04em;
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+  }
+
+  .nav-link:hover { color: var(--ink); }
+
+  .nav-link.active {
+    color: var(--accent-bright);
+    border-bottom-color: var(--accent);
+  }
+
+  .topbar-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .proxy-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 9px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    font: 500 10px/1 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .proxy-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    background: var(--faint);
+    border-radius: 50%;
+  }
+
+  .proxy-pill[data-state="live"] { color: var(--win); border-color: color-mix(in srgb, var(--win) 45%, var(--line)); }
+  .proxy-pill[data-state="live"]::before { background: var(--win); box-shadow: 0 0 0 3px color-mix(in srgb, var(--win) 18%, transparent); }
+
+  .search {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    width: 250px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+  }
+
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 500 13px var(--font-body);
+    padding: 8px 10px;
+    outline: none;
+  }
+
+  .search input::placeholder { color: var(--faint); }
+
+  .search button {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-left: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .search button:hover { color: var(--accent-bright); background: var(--accent-wash); }
+
+  .icon-btn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .icon-btn:hover { color: var(--ink); border-color: var(--line-strong); }
+
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  .icon-btn .sun-icon { display: none; }
+  .icon-btn.is-dark .sun-icon { display: block; }
+  .icon-btn.is-dark .moon-icon { display: none; }
+
+  /* ---- Connect panel ---- */
+
+  .connect-panel {
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .connect-inner {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding-block: 14px 16px;
+  }
+
+  .connect-copy { flex: 1 1 260px; min-width: 0; }
+
+  .connect-copy strong {
+    display: block;
+    font: 600 12px var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .connect-copy p {
+    margin: 3px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    max-width: 58ch;
+  }
+
+  .connect-field { display: flex; flex-direction: column; gap: 5px; }
+  .connect-field span { font: 500 9px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .connect-field input { width: 280px; }
+  .connect-field select { min-width: 130px; }
+
+  .connect-status {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--muted);
+    font: 500 11px var(--font-mono);
+  }
+
+  .connect-status.error { color: var(--loss); }
+
+  /* ---- Controls ---- */
+
+  input,
+  select {
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 2px;
+    padding: 8px 10px;
+    font: 500 13px var(--font-body);
+    min-width: 0;
+  }
+
+  select {
+    appearance: none;
+    padding-right: 32px;
+  }
+
+  .select-wrap { position: relative; display: block; }
+
+  .select-wrap::after {
+    content: "";
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 15px;
+    border: 1px solid var(--line-strong);
+    background: transparent;
+    color: var(--ink);
+    font: 600 12px var(--font-mono);
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  }
+
+  .btn:hover { border-color: var(--accent); color: var(--accent-bright); }
+
+  .btn-accent {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .btn-accent:hover {
+    background: var(--accent-bright);
+    border-color: var(--accent-bright);
+    color: var(--on-accent);
+  }
+
+  .btn[aria-pressed="true"] {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+    color: var(--accent-bright);
+  }
+
+  /* ---- Hero ---- */
+
+  .hero {
+    position: relative;
+    margin-top: 18px;
+    border: 1px solid var(--line);
+    background: linear-gradient(118deg, var(--surface) 0%, var(--surface) 52%, var(--accent-wash) 100%);
+    overflow: hidden;
+  }
+
+  .hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: repeating-linear-gradient(118deg, transparent 0 20px, var(--hatch) 20px 21px);
+    pointer-events: none;
+  }
+
+  .hero::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--accent);
+  }
+
+  .hero-inner {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 20px 30px;
+    padding: 24px 26px 24px 30px;
+  }
+
+  .eyebrow {
+    margin: 0 0 6px;
+    color: var(--accent-bright);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+
+  .hero-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .hero h1 {
+    margin: 0;
+    font: 700 clamp(34px, 4.2vw, 54px)/0.95 var(--font-display);
+    letter-spacing: 0.01em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .demo-chip {
+    padding: 4px 7px;
+    border: 1px dashed var(--line-strong);
+    color: var(--muted);
+    font: 500 9px/1 var(--font-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .hero-sub {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font: 500 12px var(--font-mono);
+    letter-spacing: 0.02em;
+  }
+
+  .form-strip {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 16px;
+  }
+
+  .form-label {
+    margin-right: 2px;
+    color: var(--faint);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .form-cells { display: flex; gap: 4px; }
+
+  .form-cell {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--line-strong);
+    font: 600 9px/1 var(--font-mono);
+    color: var(--muted);
+  }
+
+  .form-cell.win { color: var(--win); border-color: color-mix(in srgb, var(--win) 55%, var(--line)); background: color-mix(in srgb, var(--win) 12%, transparent); }
+  .form-cell.loss { color: var(--loss); border-color: color-mix(in srgb, var(--loss) 55%, var(--line)); background: color-mix(in srgb, var(--loss) 10%, transparent); }
+  .form-cell.abandon { color: var(--abandon); border-style: dashed; }
+
+  .rank-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 4px 4px 4px 22px;
+    border-left: 1px solid var(--line-strong);
+    min-width: 240px;
+  }
+
+  .rank-emblem {
+    flex: none;
+    width: 58px;
+    height: 58px;
+    color: var(--accent);
+  }
+
+  .rank-emblem svg { width: 100%; height: 100%; }
+
+  .rank-label {
+    display: block;
+    color: var(--muted);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .rank-rp {
+    display: block;
+    margin: 2px 0;
+    font: 700 32px/1 var(--font-display);
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rank-rp small {
+    font: 500 11px var(--font-mono);
+    color: var(--muted);
+    letter-spacing: 0.06em;
+  }
+
+  .rank-peak {
+    display: block;
+    color: var(--faint);
+    font: 500 10px var(--font-mono);
+  }
+
+  .hero-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+
+  .updated {
+    margin-left: auto;
+    color: var(--faint);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.04em;
+  }
+
+  /* ---- Filters ---- */
+
+  .control-bar {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 16px 0 0;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field > span { color: var(--muted); font: 500 9px var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; }
+  .field select { min-width: 168px; }
+
+  .control-note {
+    margin-left: auto;
+    padding-bottom: 8px;
+    color: var(--faint);
+    font: 500 10px var(--font-mono);
+  }
+
+  /* ---- KPIs ---- */
+
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    margin-top: 12px;
+    background: var(--line);
+    border: 1px solid var(--line);
+  }
+
+  .kpi {
+    min-width: 0;
+    padding: 16px 18px 15px;
+    background: var(--surface);
+  }
+
+  .kpi-label {
+    display: block;
+    color: var(--muted);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .kpi-value {
+    display: block;
+    margin-top: 5px;
+    font: 700 clamp(30px, 3.4vw, 42px)/1 var(--font-display);
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kpi-value small { font: 500 12px var(--font-mono); color: var(--muted); }
+
+  .kpi-sub {
+    display: block;
+    margin-top: 6px;
+    color: var(--faint);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.02em;
+  }
+
+  .trend-up { color: var(--win); }
+  .trend-down { color: var(--loss); }
+
+  /* ---- Sections & panels ---- */
+
+  .section { margin-top: 26px; }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 10px;
+  }
+
+  .section-head h2 {
+    margin: 0;
+    font: 700 clamp(22px, 2.4vw, 30px)/1 var(--font-display);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  .section-note {
+    color: var(--muted);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.04em;
+    text-align: right;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .panel {
+    min-width: 0;
+    padding: 18px 20px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 12px;
+  }
+
+  .panel-title {
+    margin: 0;
+    font: 600 12px var(--font-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .panel-sub {
+    margin: 4px 0 0;
+    color: var(--faint);
+    font-size: 12px;
+  }
+
+  .panel-figure {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .panel-figure strong {
+    display: block;
+    font: 700 22px/1 var(--font-display);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .panel-figure span {
+    color: var(--faint);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  /* ---- Charts ---- */
+
+  .chart-wrap {
+    position: relative;
+    height: 232px;
+    min-width: 0;
+  }
+
+  .chart-wrap svg { display: block; width: 100%; height: 100%; }
+
+  .axis-label {
+    fill: var(--faint);
+    font: 500 10px var(--font-mono);
+  }
+
+  .grid-line { stroke: var(--line); stroke-width: 1; }
+  .baseline { stroke: var(--line-strong); stroke-width: 1; }
+
+  .line-rp { fill: none; stroke: var(--series-rp); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .line-kd { fill: none; stroke: var(--series-kd); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .area-rp { fill: url(#rpGrad); }
+  .area-kd { fill: url(#kdGrad); }
+
+  .end-dot-rp { fill: var(--surface); stroke: var(--series-rp); stroke-width: 2; }
+  .end-dot-kd { fill: var(--surface); stroke: var(--series-kd); stroke-width: 2; }
+
+  .crosshair { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 3; }
+  .focus-dot-rp { fill: var(--series-rp); stroke: var(--surface); stroke-width: 2; }
+  .focus-dot-kd { fill: var(--series-kd); stroke: var(--surface); stroke-width: 2; }
+
+  .hit-area { fill: transparent; cursor: crosshair; }
+
+  .chart-tip {
+    position: absolute;
+    z-index: 5;
+    padding: 7px 9px;
+    border: 1px solid var(--line-strong);
+    background: var(--bg-deep);
+    box-shadow: var(--shadow);
+    pointer-events: none;
+    transform: translate(-50%, -100%);
+    white-space: nowrap;
+  }
+
+  .chart-tip span {
+    display: block;
+    color: var(--muted);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .chart-tip strong {
+    display: block;
+    margin-top: 2px;
+    font: 600 13px var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .chart-empty {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    border: 1px dashed var(--line-strong);
+    color: var(--faint);
+    font: 500 11px var(--font-mono);
+    text-align: center;
+    padding: 20px;
+  }
+
+  .chart-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 8px;
+    padding-top: 9px;
+    border-top: 1px solid var(--line);
+    color: var(--faint);
+    font: 500 10px var(--font-mono);
+  }
+
+  .text-btn {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-bright);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.06em;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+
+  .table-wrap { margin-top: 10px; max-height: 190px; overflow: auto; }
+
+  /* ---- Data tables ---- */
+
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font: 500 11px var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .data-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--faint);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .data-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .data-table th:first-child,
+  .data-table td:first-child { text-align: left; }
+
+  .data-table tr:last-child td { border-bottom: 0; }
+
+  .table-scroll { overflow-x: auto; }
+
+  .matches-table { min-width: 680px; }
+  .matches-table th:nth-child(2) { text-align: left; }
+
+  .result {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 20px;
+    border: 1px solid var(--line-strong);
+    font: 600 10px/1 var(--font-mono);
+    color: var(--muted);
+  }
+
+  .result.win { color: var(--win); border-color: color-mix(in srgb, var(--win) 55%, var(--line)); background: color-mix(in srgb, var(--win) 10%, transparent); }
+  .result.loss { color: var(--loss); border-color: color-mix(in srgb, var(--loss) 55%, var(--line)); background: color-mix(in srgb, var(--loss) 9%, transparent); }
+  .result.abandon { border-style: dashed; color: var(--abandon); }
+
+  .match-map { text-align: left; }
+  .match-map strong { display: block; color: var(--ink); font: 500 12px var(--font-body); }
+  .match-map small { color: var(--faint); font: 500 9px var(--font-mono); }
+
+  .delta-pos { color: var(--win); }
+  .delta-neg { color: var(--loss); }
+
+  /* ---- Last session ---- */
+
+  .session-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px 14px;
+  }
+
+  .session-title h2 {
+    margin: 0;
+    font: 700 24px/1 var(--font-display);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  .session-title span {
+    color: var(--faint);
+    font: 500 10px var(--font-mono);
+  }
+
+  .mini-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 1px;
+    margin-top: 14px;
+    background: var(--line);
+  }
+
+  .mini {
+    min-width: 0;
+    padding: 11px 12px;
+    background: var(--surface);
+  }
+
+  .mini span {
+    display: block;
+    color: var(--muted);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .mini strong {
+    display: block;
+    margin-top: 3px;
+    font: 700 20px/1.1 var(--font-display);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  .mini em {
+    display: block;
+    margin-top: 2px;
+    color: var(--faint);
+    font: 500 9px var(--font-mono);
+    font-style: normal;
+  }
+
+  /* ---- Operators ---- */
+
+  .op-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+
+  .op-col h3 {
+    margin: 0 0 8px;
+    color: var(--faint);
+    font: 500 9px var(--font-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .op-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .op-row:last-child { border-bottom: 0; }
+
+  .op-swatch {
+    flex: none;
+    width: 4px;
+    height: 30px;
+    background: var(--op-color, var(--faint));
+  }
+
+  .op-name { flex: 1; min-width: 0; }
+  .op-name strong { display: block; font: 600 13px var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .op-name small { color: var(--faint); font: 500 9px var(--font-mono); }
+
+  .op-figure { text-align: right; white-space: nowrap; }
+  .op-figure strong { display: block; font: 600 12px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .op-figure small { color: var(--faint); font: 500 9px var(--font-mono); }
+
+  /* ---- Maps ---- */
+
+  .map-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 92px 58px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .map-row:last-child { border-bottom: 0; }
+
+  .map-name { min-width: 0; }
+  .map-name strong { display: block; font: 600 13px var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .map-name small { color: var(--faint); font: 500 9px var(--font-mono); }
+
+  .wr-track {
+    height: 4px;
+    background: var(--line);
+    overflow: hidden;
+  }
+
+  .wr-track span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+
+  .map-figure { text-align: right; font: 600 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .map-figure small { display: block; color: var(--faint); font: 500 9px var(--font-mono); }
+
+  /* ---- Footer ---- */
+
+  footer {
+    margin-top: 34px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-deep);
+  }
+
+  .footer-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-block: 16px;
+    color: var(--muted);
+    font: 500 10px var(--font-mono);
+    letter-spacing: 0.02em;
+  }
+
+  .footer-inner a { color: var(--accent-bright); text-decoration: none; }
+  .footer-inner a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ---- Toast ---- */
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    z-index: 80;
+    max-width: min(440px, calc(100vw - 32px));
+    padding: 10px 14px;
+    border: 1px solid var(--accent);
+    background: var(--bg-deep);
+    box-shadow: var(--shadow);
+    color: var(--ink);
+    font: 500 12px var(--font-mono);
+    transform: translateX(-50%);
+  }
+
+  .toast[hidden] { display: none; }
+
+  /* ---- Responsive ---- */
+
+  @media (max-width: 1080px) {
+    .main-nav { order: 3; width: 100%; overflow-x: auto; }
+    .topbar-actions { margin-left: auto; }
+    .search { width: 210px; }
+    .rank-card { min-width: 0; }
+  }
+
+  @media (max-width: 900px) {
+    .hero-inner { grid-template-columns: 1fr; }
+    .rank-card { padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: 1fr; }
+    .op-cols { grid-template-columns: 1fr; gap: 14px; }
+    .mini-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .topbar-actions { flex: 1 1 100%; margin-left: 0; }
+    .search { flex: 1 1 100%; width: auto; order: 5; }
+    .proxy-pill { order: 1; }
+  }
+
+  @media (max-width: 560px) {
+    .hero-inner { padding: 20px 18px 20px 22px; }
+    .kpis { grid-template-columns: 1fr 1fr; }
+    .mini-grid { grid-template-columns: 1fr 1fr; }
+    .section-head { flex-direction: column; align-items: flex-start; }
+    .section-note { text-align: left; }
+    .control-note { margin-left: 0; }
+    .field, .field select { width: 100%; }
+    .hero-actions .updated { width: 100%; margin-left: 0; }
+    .map-row { grid-template-columns: minmax(0, 1fr) 70px 52px; }
+    .connect-field input { width: 100%; }
+    .connect-field { flex: 1 1 100%; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to dashboard</a>
+
+<header class="topbar">
+  <div class="gutter topbar-inner">
+    <a class="brand" href="#overview" aria-label="SiegeTracker overview">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-name">SIEGETRACKER<small>WEB DASHBOARD</small></span>
+    </a>
+
+    <nav class="main-nav" aria-label="Dashboard sections">
+      <a class="nav-link active" href="#overview">Overview</a>
+      <a class="nav-link" href="#matches">Matches</a>
+      <a class="nav-link" href="#operators">Operators</a>
+      <a class="nav-link" href="#maps">Maps</a>
+    </nav>
+
+    <div class="topbar-actions">
+      <span class="proxy-pill" id="sourcePill" data-state="demo">Sample data</span>
+      <form class="search" id="searchForm" role="search">
+        <label class="sr-only" for="searchInput">Player username</label>
+        <input id="searchInput" name="player" placeholder="Search player…" autocomplete="off" spellcheck="false">
+        <button type="submit" aria-label="Search player">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="2"/>
+            <path d="m15.5 15.5 4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </form>
+      <button class="icon-btn" id="connectBtn" aria-label="Connect a live stats proxy" aria-expanded="false" aria-controls="connectPanel">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="themeBtn" aria-label="Switch to light theme">
+        <svg class="moon-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M20 14.5A8 8 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+        <svg class="sun-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="connect-panel" id="connectPanel" hidden>
+    <form class="gutter connect-inner" id="connectForm">
+      <div class="connect-copy">
+        <strong>Connect the live proxy</strong>
+        <p>Read-only stats from the SiegeStats server. The page calls the proxy from the browser, so the proxy must allow cross-origin reads and the page must be served over the same protocol.</p>
+      </div>
+      <label class="connect-field">
+        <span>Proxy URL</span>
+        <input id="proxyUrl" value="http://172.255.203.137:19325" spellcheck="false" autocomplete="off">
+      </label>
+      <label class="connect-field">
+        <span>Platform</span>
+        <span class="select-wrap"><select id="platformSelect">
+          <option value="pc">PC</option>
+          <option value="playstation">PlayStation</option>
+          <option value="xbox">Xbox</option>
+        </select></span>
+      </label>
+      <button class="btn btn-accent" type="submit">Connect</button>
+      <p class="connect-status" id="connectStatus" role="status">Sample data is shown until a proxy is connected.</p>
+    </form>
+  </div>
+</header>
+
+<main id="main" class="gutter">
+  <section class="hero" id="overview" aria-labelledby="playerName">
+    <div class="hero-inner">
+      <div class="hero-main">
+        <p class="eyebrow" id="heroEyebrow">Operation Vital Signal · PC</p>
+        <div class="hero-title-row">
+          <h1 id="playerName">Valkyrie_Ops</h1>
+          <span class="demo-chip" id="demoChip">Sample profile</span>
+        </div>
+        <p class="hero-sub" id="heroSub">Level 287 · 51.8% headshots · Last played 10 Dec 2026</p>
+        <div class="form-strip">
+          <span class="form-label">Form</span>
+          <div class="form-cells" id="formCells" aria-label="Results of the last ten matches"></div>
+        </div>
+      </div>
+
+      <div class="rank-card">
+        <span class="rank-emblem" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none">
+            <path d="M32 4 56 18v18c0 11-10 18-24 22C18 54 8 47 8 36V18Z" stroke="currentColor" stroke-width="1.6"/>
+            <path d="m20 27 12-7 12 7-12 7z" fill="currentColor" opacity=".9"/>
+            <path d="m21 38 11-6 11 6M21 46l11-6 11 6" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <div>
+          <span class="rank-label" id="rankLabel">Ranked · Diamond II</span>
+          <strong class="rank-rp"><span id="rankRp">4,120</span> <small>RP</small></strong>
+          <span class="rank-peak" id="rankPeak">Peak Champion · 4,890 RP</span>
+        </div>
+      </div>
+
+      <div class="hero-actions">
+        <button class="btn btn-accent" id="watchBtn" aria-pressed="false">Track player</button>
+        <button class="btn" id="refreshBtn">Refresh</button>
+        <button class="btn" id="exportBtn">Copy summary</button>
+        <span class="updated" id="updatedAt">Sample data · API shape</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="control-bar" role="group" aria-label="Dashboard filters">
+    <label class="field">
+      <span>Season</span>
+      <span class="select-wrap"><select id="seasonSelect"></select></span>
+    </label>
+    <label class="field">
+      <span>Playlist</span>
+      <span class="select-wrap"><select id="playlistSelect"></select></span>
+    </label>
+    <label class="field">
+      <span>Map</span>
+      <span class="select-wrap"><select id="mapSelect"></select></span>
+    </label>
+    <span class="control-note" id="filterNote">Match panels show the 20 most recent matches</span>
+  </div>
+
+  <section class="kpis" aria-label="Season totals">
+    <article class="kpi"><span class="kpi-label">Matches played</span><strong class="kpi-value" id="kpiMatches">—</strong><span class="kpi-sub" id="kpiMatchesSub"></span></article>
+    <article class="kpi"><span class="kpi-label">Win rate</span><strong class="kpi-value" id="kpiWr">—</strong><span class="kpi-sub" id="kpiWrSub"></span></article>
+    <article class="kpi"><span class="kpi-label">K/D ratio</span><strong class="kpi-value" id="kpiKd">—</strong><span class="kpi-sub" id="kpiKdSub"></span></article>
+    <article class="kpi"><span class="kpi-label">Kills</span><strong class="kpi-value" id="kpiKills">—</strong><span class="kpi-sub" id="kpiKillsSub"></span></article>
+  </section>
+
+  <section class="section grid-2" aria-label="Performance trends">
+    <article class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Rank points</h2>
+          <p class="panel-sub">Session-by-session progression</p>
+        </div>
+        <div class="panel-figure"><strong id="rpChange">—</strong><span>Season change</span></div>
+      </div>
+      <div class="chart-wrap" id="rpChart" role="img" aria-label="Rank points over the season"></div>
+      <div class="chart-foot">
+        <span id="rpRange">—</span>
+        <button class="text-btn" data-table="rpTable" aria-expanded="false" aria-controls="rpTable">View data</button>
+      </div>
+      <div class="table-wrap" id="rpTable" hidden></div>
+    </article>
+
+    <article class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">K/D by match</h2>
+          <p class="panel-sub">Most recent matches, oldest first</p>
+        </div>
+        <div class="panel-figure"><strong id="kdLatest">—</strong><span>Latest</span></div>
+      </div>
+      <div class="chart-wrap" id="kdChart" role="img" aria-label="K/D ratio by match"></div>
+      <div class="chart-foot">
+        <span id="kdNote">—</span>
+        <button class="text-btn" data-table="kdTable" aria-expanded="false" aria-controls="kdTable">View data</button>
+      </div>
+      <div class="table-wrap" id="kdTable" hidden></div>
+    </article>
+  </section>
+
+  <section class="section" aria-labelledby="sessionHeading">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="session-title">
+          <h2 id="sessionHeading">Last session</h2>
+          <span id="sessionWhen">—</span>
+        </div>
+        <span class="section-note" id="sessionNote">Grouped by a 3-hour gap</span>
+      </div>
+      <div class="mini-grid" id="sessionStats"></div>
+    </div>
+  </section>
+
+  <section class="section grid-2" id="operators" aria-labelledby="operatorsHeading">
+    <article class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title" id="operatorsHeading">Most played operators</h2>
+          <p class="panel-sub">Top three per side by rounds</p>
+        </div>
+        <span class="section-note">Career totals</span>
+      </div>
+      <div class="op-cols" id="operatorCols"></div>
+    </article>
+
+    <article class="panel" id="maps" aria-labelledby="mapsHeading">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title" id="mapsHeading">Map performance</h2>
+          <p class="panel-sub">Win rate from recent matches</p>
+        </div>
+        <span class="section-note" id="mapsNote">20 matches</span>
+      </div>
+      <div id="mapRows"></div>
+    </article>
+  </section>
+
+  <section class="section" id="matches" aria-labelledby="matchesHeading">
+    <div class="section-head">
+      <h2 id="matchesHeading">Recent matches</h2>
+      <span class="section-note" id="matchesNote">20 most recent</span>
+    </div>
+    <div class="panel">
+      <div class="table-scroll">
+        <table class="data-table matches-table">
+          <caption class="sr-only">Recent matches with result, map, score, kills, deaths, RP change and date</caption>
+          <thead>
+            <tr>
+              <th scope="col">Result</th>
+              <th scope="col">Map</th>
+              <th scope="col">Score</th>
+              <th scope="col">K</th>
+              <th scope="col">D</th>
+              <th scope="col">K/D</th>
+              <th scope="col">RP</th>
+              <th scope="col">Played</th>
+            </tr>
+          </thead>
+          <tbody id="matchRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="gutter footer-inner">
+    <span id="footerNote">Sample data shaped like the stats.cc API. Connect a proxy for live stats.</span>
+    <a href="https://stats.cc" target="_blank" rel="noreferrer">Powered by stats.cc</a>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+  "use strict";
+
+  const $ = (selector) => document.querySelector(selector);
+  const esc = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[character] ?? character);
+
+  const fmtInt = (value) =>
+    typeof value === "number" && Number.isFinite(value) ? Math.round(value).toLocaleString("en-GB") : "—";
+  const fmtNum = (value, digits = 2) =>
+    typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
+  const fmtPct = (value) =>
+    typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(1)}%` : "—";
+  const fmtShortDate = (iso) => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? "—"
+      : date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  };
+  const fmtDateTime = (iso) => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? "—"
+      : `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  };
+  const prettify = (slug) =>
+    String(slug ?? "").replace(/^v\d+-/, "").split("-").filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+
+  const safeColor = (value) =>
+    typeof value === "string" && /^#[0-9a-f]{3,8}$/i.test(value) ? value : "var(--faint)";
+
+  /* ---- Sample data ---- */
+
+  const DEMO_MAPS = {
+    villa: "Villa", "club-house": "Clubhouse", bank: "Bank", "nighthaven-labs": "Nighthaven Labs",
+    "kafe-dostoyevsky": "Kafe Dostoyevsky", oregon: "Oregon", border: "Border", chalet: "Chalet",
+    fortress: "Fortress", skyscraper: "Skyscraper", consulate: "Consulate", "theme-park": "Theme Park",
+    lair: "Lair", coastline: "Coastline", "emerald-plains": "Emerald Plains", outback: "Outback",
+  };
+
+  const rec = (matches, wins, losses, kills, deaths, kpm) => ({
+    matches, wins, losses, kills, deaths, kpm,
+    wr: wins + losses > 0 ? (wins / (wins + losses)) * 100 : 0,
+    kd: deaths > 0 ? kills / deaths : kills,
+  });
+
+  const DEMO_MATCH_RAW = [
+    ["2026-12-10T21:12:00Z", "villa", "ranked", "win", 13, 9, 4, 2, 24],
+    ["2026-12-10T20:31:00Z", "club-house", "ranked", "win", 11, 8, 4, 3, 19],
+    ["2026-12-10T19:58:00Z", "bank", "ranked", "loss", 7, 11, 2, 4, -21],
+    ["2026-12-10T19:20:00Z", "nighthaven-labs", "ranked", "win", 14, 10, 4, 1, 28],
+    ["2026-12-10T18:47:00Z", "kafe-dostoyevsky", "ranked", "loss", 9, 12, 3, 5, -18],
+    ["2026-12-10T18:05:00Z", "oregon", "ranked", "win", 12, 7, 4, 2, 22],
+    ["2026-12-09T22:40:00Z", "border", "ranked-solo", "win", 10, 8, 4, 2, 17],
+    ["2026-12-09T21:55:00Z", "chalet", "ranked-solo", "loss", 8, 10, 2, 4, -19],
+    ["2026-12-09T21:10:00Z", "fortress", "ranked-solo", "win", 15, 9, 4, 0, 26],
+    ["2026-12-09T20:22:00Z", "skyscraper", "ranked-solo", "loss", 6, 11, 1, 4, -23],
+    ["2026-12-08T23:05:00Z", "consulate", "ranked", "win", 11, 9, 4, 3, 15],
+    ["2026-12-08T22:18:00Z", "theme-park", "ranked", "win", 9, 6, 4, 1, 20],
+    ["2026-12-08T21:34:00Z", "lair", "ranked", "loss", 10, 12, 2, 4, -17],
+    ["2026-12-07T20:50:00Z", "coastline", "ranked", "win", 12, 8, 4, 2, 21],
+    ["2026-12-07T20:02:00Z", "emerald-plains", "ranked", "loss", 7, 10, 3, 5, -22],
+    ["2026-12-07T19:15:00Z", "outback", "ranked", "win", 13, 7, 4, 2, 25],
+    ["2026-12-06T22:30:00Z", "villa", "ranked", "win", 9, 8, 4, 3, 18],
+    ["2026-12-06T21:44:00Z", "bank", "ranked", "loss", 8, 11, 2, 4, -20],
+    ["2026-12-06T21:02:00Z", "club-house", "ranked", "win", 14, 10, 4, 1, 27],
+    ["2026-12-05T20:15:00Z", "nighthaven-labs", "ranked", "abandon", 2, 4, 0, 0, -12],
+  ];
+
+  const DEMO_MATCHES = DEMO_MATCH_RAW.map(([endedAt, map, playlist, outcome, kills, deaths, own, other, delta]) => ({
+    id: `${map}-${endedAt}`,
+    map,
+    mapLabel: DEMO_MAPS[map] ?? prettify(map),
+    playlist,
+    mode: playlist,
+    modeLabel: playlist === "ranked-solo" ? "Ranked Solo Bomb" : "Ranked Bomb",
+    outcome,
+    kills,
+    deaths,
+    own,
+    other,
+    delta,
+    endedAt,
+  }));
+
+  const DEMO_OPERATORS = [
+    { slug: "ash", name: "Ash", side: "attacker", color: "#f07a2a", rounds: 412, wins: 255, losses: 157, kills: 2684, deaths: 1980, headshots: 1542 },
+    { slug: "dokkaebi", name: "Dokkaebi", side: "attacker", color: "#6b7cff", rounds: 296, wins: 176, losses: 120, kills: 1495, deaths: 1102, headshots: 902 },
+    { slug: "buck", name: "Buck", side: "attacker", color: "#c9a36a", rounds: 241, wins: 141, losses: 100, kills: 1288, deaths: 1050, headshots: 610 },
+    { slug: "sledge", name: "Sledge", side: "attacker", color: "#a87c4f", rounds: 188, wins: 101, losses: 87, kills: 902, deaths: 811, headshots: 455 },
+    { slug: "vigil", name: "Vigil", side: "defender", color: "#4a5a78", rounds: 358, wins: 214, losses: 144, kills: 2103, deaths: 1620, headshots: 1188 },
+    { slug: "kaid", name: "Kaid", side: "defender", color: "#c79a3b", rounds: 302, wins: 181, losses: 121, kills: 1420, deaths: 1310, headshots: 702 },
+    { slug: "mute", name: "Mute", side: "defender", color: "#556070", rounds: 264, wins: 149, losses: 115, kills: 1188, deaths: 1120, headshots: 598 },
+    { slug: "valkyrie", name: "Valkyrie", side: "defender", color: "#3e7fa8", rounds: 232, wins: 131, losses: 101, kills: 1024, deaths: 940, headshots: 511 },
+  ];
+
+  const DEMO_SESSIONS = [
+    ["2026-12-01T21:00:00Z", 3512, 3512],
+    ["2026-12-02T22:10:00Z", 3588, 3512],
+    ["2026-12-03T20:40:00Z", 3541, 3588],
+    ["2026-12-04T23:05:00Z", 3706, 3541],
+    ["2026-12-05T21:30:00Z", 3794, 3706],
+    ["2026-12-06T22:15:00Z", 3762, 3794],
+    ["2026-12-07T21:50:00Z", 3886, 3762],
+    ["2026-12-08T23:10:00Z", 3962, 3886],
+    ["2026-12-09T22:40:00Z", 3939, 3962],
+    ["2026-12-10T18:05:00Z", 4008, 3939],
+    ["2026-12-10T20:10:00Z", 4072, 4008],
+    ["2026-12-10T21:12:00Z", 4120, 4072],
+  ].map(([at, points]) => ({ at, points }));
+
+  const DEMO = {
+    source: "demo",
+    name: "Valkyrie_Ops",
+    platform: "pc",
+    platformLabel: "PC",
+    level: 287,
+    hs: 51.8,
+    lastPlayed: "2026-12-10T21:12:00Z",
+    currentSeason: "vital-signal",
+    seasons: [
+      {
+        slug: "vital-signal",
+        label: "Vital Signal",
+        startedAt: Date.parse("2026-09-02T12:00:00Z"),
+        records: {
+          all: rec(43, 25, 18, 512, 434, 6.2),
+          ranked: rec(31, 18, 13, 379, 315, 6.5),
+          "ranked-solo": rec(12, 7, 5, 133, 119, 5.6),
+        },
+        ranks: {
+          all: { label: "Diamond II", rp: 4120, peak: "Champion", peakRp: 4890 },
+          ranked: { label: "Diamond II", rp: 4120, peak: "Champion", peakRp: 4890 },
+          "ranked-solo": { label: "Diamond III", rp: 3980, peak: "Diamond I", peakRp: 4310 },
+        },
+      },
+      {
+        slug: "commanding-force",
+        label: "Commanding Force",
+        startedAt: Date.parse("2026-06-10T12:00:00Z"),
+        records: {
+          all: rec(52, 27, 25, 561, 572, 5.8),
+          ranked: rec(38, 21, 17, 421, 402, 6.0),
+          "ranked-solo": rec(14, 7, 7, 140, 150, 5.2),
+        },
+        ranks: {
+          all: { label: "Platinum I", rp: 3640, peak: "Diamond II", peakRp: 4108 },
+          ranked: { label: "Platinum I", rp: 3640, peak: "Diamond II", peakRp: 4108 },
+          "ranked-solo": { label: "Platinum III", rp: 3422, peak: "Platinum I", peakRp: 3670 },
+        },
+      },
+    ],
+    matches: DEMO_MATCHES,
+    operators: DEMO_OPERATORS,
+    sessions: DEMO_SESSIONS,
+    playlists: [
+      { slug: "all", label: "All playlists" },
+      { slug: "ranked", label: "Ranked" },
+      { slug: "ranked-solo", label: "Ranked Solo/Duo" },
+    ],
+    playlistLabels: { all: "All playlists", ranked: "Ranked", "ranked-solo": "Ranked Solo/Duo" },
+  };
+
+  /* ---- State ---- */
+
+  const state = {
+    model: DEMO,
+    base: "",
+    connected: false,
+    config: null,
+    season: DEMO.currentSeason,
+    playlist: "ranked",
+    map: "all",
+    loadedAt: null,
+    chartData: { rp: null, kd: null },
+  };
+
+  let toastTimer;
+  function toast(message) {
+    const element = $("#toast");
+    element.textContent = message;
+    element.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { element.hidden = true; }, 4400);
+  }
+
+  function season() {
+    return state.model.seasons.find((entry) => entry.slug === state.season) ?? state.model.seasons[0] ?? null;
+  }
+
+  function orderedSeasons() {
+    return [...state.model.seasons].sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+  }
+
+  function previousSeason(slug, playlist) {
+    const seasons = orderedSeasons();
+    const index = seasons.findIndex((entry) => entry.slug === slug);
+    for (let cursor = index + 1; cursor < seasons.length; cursor += 1) {
+      if (seasons[cursor].records[playlist]) return seasons[cursor];
+    }
+    return null;
+  }
+
+  function filteredMatches() {
+    const matches = state.model.matches ?? [];
+    return state.map === "all" ? matches : matches.filter((match) => match.map === state.map);
+  }
+
+  function matchTotals(matches) {
+    let wins = 0;
+    let losses = 0;
+    let kills = 0;
+    let deaths = 0;
+    for (const match of matches) {
+      if (match.outcome === "win") wins += 1;
+      else if (match.outcome === "loss") losses += 1;
+      kills += match.kills ?? 0;
+      deaths += match.deaths ?? 0;
+    }
+    const decided = wins + losses;
+    return {
+      matches: matches.length, wins, losses, kills, deaths,
+      wr: decided > 0 ? (wins / decided) * 100 : 0,
+      kd: deaths > 0 ? kills / deaths : kills,
+    };
+  }
+
+  function matchKd(match) {
+    return match.deaths > 0 ? match.kills / match.deaths : match.kills;
+  }
+
+  function mapStats(matches) {
+    const groups = new Map();
+    for (const match of matches) {
+      const list = groups.get(match.map) ?? [];
+      list.push(match);
+      groups.set(match.map, list);
+    }
+    return [...groups.entries()].map(([map, list]) => {
+      const totals = matchTotals(list);
+      return { map, label: list[0].mapLabel, ...totals };
+    });
+  }
+
+  function playSessions(matches, gapMinutes = 180) {
+    const sorted = [...matches].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
+    const groups = [];
+    for (const match of sorted) {
+      const current = groups[groups.length - 1];
+      const previous = current?.[current.length - 1];
+      if (previous && Date.parse(match.endedAt) - Date.parse(previous.endedAt) <= gapMinutes * 60000) {
+        current.push(match);
+      } else {
+        groups.push([match]);
+      }
+    }
+    return groups;
+  }
+
+  /* ---- Header ---- */
+
+  function renderHeader() {
+    const model = state.model;
+    const current = season();
+    const rank = current?.ranks?.[state.playlist] ?? current?.ranks?.all ?? current?.ranks?.ranked ?? null;
+    const playlistText = state.playlist === "ranked" || state.playlist === "all" ? "Ranked" : (model.playlistLabels?.[state.playlist] ?? state.playlist);
+
+    $("#playerName").textContent = model.name;
+    $("#heroEyebrow").textContent = `${current?.label ?? "Current season"} · ${model.platformLabel ?? "PC"}`;
+    $("#heroSub").textContent = `Level ${fmtInt(model.level)} · ${fmtPct(model.hs)} headshots · Last played ${fmtShortDate(model.lastPlayed)}`;
+    $("#demoChip").hidden = model.source !== "demo";
+    $("#rankLabel").textContent = rank ? `${playlistText} · ${rank.label}` : `${playlistText} · Unranked`;
+    $("#rankRp").textContent = rank ? fmtInt(rank.rp) : "—";
+    $("#rankPeak").textContent = rank ? `Peak ${rank.peak} · ${fmtInt(rank.peakRp)} RP` : "No ranked record";
+
+    const form = filteredMatches().slice(0, 10).reverse();
+    $("#formCells").innerHTML = form.length
+      ? form.map((match) => {
+          const letter = match.outcome === "win" ? "W" : match.outcome === "loss" ? "L" : "A";
+          const label = `${match.mapLabel} · ${letter === "W" ? "Win" : letter === "L" ? "Loss" : "Abandon"} ${match.own}–${match.other}`;
+          return `<span class="form-cell ${esc(match.outcome)}" title="${esc(label)}">${letter}</span>`;
+        }).join("")
+      : `<span class="form-label">No recent matches</span>`;
+
+    updateWatchButton();
+  }
+
+  /* ---- Filters ---- */
+
+  function renderFilters() {
+    const current = season();
+    const seasons = orderedSeasons();
+    const seasonSelect = $("#seasonSelect");
+    seasonSelect.innerHTML = seasons.map((entry) =>
+      `<option value="${esc(entry.slug)}"${entry.slug === state.season ? " selected" : ""}>${esc(entry.label)}</option>`,
+    ).join("");
+
+    const order = ["all", "ranked", "ranked-solo", "quick-match", "unranked"];
+    const playlistSlugs = Object.keys(current?.records ?? {}).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    const playlistSelect = $("#playlistSelect");
+    playlistSelect.innerHTML = playlistSlugs.map((slug) =>
+      `<option value="${esc(slug)}"${slug === state.playlist ? " selected" : ""}>${esc(state.model.playlistLabels?.[slug] ?? prettify(slug))}</option>`,
+    ).join("");
+
+    const maps = [...new Set(state.model.matches.map((match) => match.map))].sort((a, b) =>
+      (state.model.matches.find((match) => match.map === a)?.mapLabel ?? a)
+        .localeCompare(state.model.matches.find((match) => match.map === b)?.mapLabel ?? b));
+    const mapSelect = $("#mapSelect");
+    mapSelect.innerHTML = [
+      `<option value="all"${state.map === "all" ? " selected" : ""}>All maps</option>`,
+      ...maps.map((slug) => {
+        const label = state.model.matches.find((match) => match.map === slug)?.mapLabel ?? prettify(slug);
+        return `<option value="${esc(slug)}"${slug === state.map ? " selected" : ""}>${esc(label)}</option>`;
+      }),
+    ].join("");
+
+    $("#filterNote").textContent = state.map === "all"
+      ? "Match panels show the 20 most recent matches"
+      : `Filtered to ${state.model.matches.find((match) => match.map === state.map)?.mapLabel ?? "one map"}`;
+  }
+
+  /* ---- KPIs ---- */
+
+  function kpiSub(currentValue, previousValue, format, current, previous) {
+    if (previous && typeof previousValue === "number") {
+      const up = currentValue >= previousValue;
+      return `<span class="trend-${up ? "up" : "down"}">${up ? "▲" : "▼"}</span> ${format(previousValue)} last season`;
+    }
+    return current;
+  }
+
+  function renderKpis() {
+    const current = season();
+    const mapFiltered = state.map !== "all";
+    let totals;
+    let previous = null;
+
+    if (mapFiltered) {
+      totals = matchTotals(filteredMatches());
+    } else {
+      totals = current?.records?.[state.playlist] ?? null;
+      const previousSeasonEntry = previousSeason(state.season, state.playlist);
+      previous = previousSeasonEntry?.records?.[state.playlist] ?? null;
+    }
+
+    $("#kpiMatches").textContent = totals ? fmtInt(totals.matches) : "—";
+    $("#kpiWr").textContent = totals ? fmtPct(totals.wr) : "—";
+    $("#kpiKd").textContent = totals ? fmtNum(totals.kd) : "—";
+    $("#kpiKills").textContent = totals ? fmtInt(totals.kills) : "—";
+
+    const mapNote = `${state.model.matches.find((match) => match.map === state.map)?.mapLabel ?? "Selected map"} · ${totals?.matches ?? 0} recent matches`;
+    $("#kpiMatchesSub").innerHTML = mapFiltered
+      ? esc(mapNote)
+      : kpiSub(totals?.matches, previous?.matches, fmtInt, `${current?.label ?? ""} · ${state.model.playlistLabels?.[state.playlist] ?? ""}`, previous);
+    $("#kpiWrSub").innerHTML = mapFiltered
+      ? esc(`${totals?.wins ?? 0}W ${totals?.losses ?? 0}L`)
+      : kpiSub(totals?.wr, previous?.wr, fmtPct, "Season win rate", previous);
+    $("#kpiKdSub").innerHTML = mapFiltered
+      ? esc(`${fmtInt(totals?.kills)} kills / ${fmtInt(totals?.deaths)} deaths`)
+      : kpiSub(totals?.kd, previous?.kd, fmtNum, `${fmtNum(totals?.kpm, 1)} kills per minute`, previous);
+    $("#kpiKillsSub").textContent = `${fmtInt(totals?.deaths)} deaths`;
+  }
+
+  /* ---- Charts ---- */
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svgEl(name, attributes = {}) {
+    const element = document.createElementNS(SVG_NS, name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+    return element;
+  }
+
+  function lineChart(container, options) {
+    const points = options.points ?? [];
+    container.innerHTML = "";
+    if (points.length < 2) {
+      container.innerHTML = `<div class="chart-empty">${esc(options.empty ?? "Not enough data yet.")}</div>`;
+      return;
+    }
+
+    const width = Math.max(260, container.clientWidth || 520);
+    const height = Math.max(180, container.clientHeight || 232);
+    const margin = { left: 46, right: 14, top: 12, bottom: 26 };
+    const plotW = width - margin.left - margin.right;
+    const plotH = height - margin.top - margin.bottom;
+    const values = points.map((point) => point.value);
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (min === max) { min -= 1; max += 1; }
+    const pad = (max - min) * 0.12;
+    min -= pad;
+    max += pad;
+    if (options.zeroFloor && min < 0) min = 0;
+
+    const x = (index) => margin.left + (index * plotW) / (points.length - 1);
+    const y = (value) => margin.top + plotH - ((value - min) / (max - min)) * plotH;
+
+    const svg = svgEl("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      width,
+      height,
+      "aria-hidden": "true",
+      focusable: "false",
+    });
+
+    const defs = svgEl("defs");
+    const gradient = svgEl("linearGradient", {
+      id: options.id + "Grad", x1: "0", y1: "0", x2: "0", y2: "1",
+    });
+    const stopTop = svgEl("stop", { offset: "0", "stop-opacity": "0.32", style: `stop-color: ${options.color}` });
+    const stopBottom = svgEl("stop", { offset: "1", "stop-opacity": "0", style: `stop-color: ${options.color}` });
+    gradient.append(stopTop, stopBottom);
+    defs.append(gradient);
+    svg.append(defs);
+
+    const ticks = 4;
+    for (let index = 0; index < ticks; index += 1) {
+      const value = min + ((max - min) * index) / (ticks - 1);
+      const tickY = y(value);
+      svg.append(svgEl("line", {
+        x1: margin.left, y1: tickY, x2: width - margin.right, y2: tickY,
+        class: index === 0 ? "baseline" : "grid-line",
+      }));
+      const label = svgEl("text", {
+        x: margin.left - 8, y: tickY + 3, class: "axis-label", "text-anchor": "end",
+      });
+      label.textContent = options.tick(value);
+      svg.append(label);
+    }
+
+    const linePath = points.map((point, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)},${y(point.value).toFixed(1)}`).join(" ");
+    const areaPath = `${linePath} L${x(points.length - 1).toFixed(1)},${(margin.top + plotH).toFixed(1)} L${margin.left},${(margin.top + plotH).toFixed(1)} Z`;
+    svg.append(svgEl("path", { d: areaPath, class: `area-${options.tone}` }));
+    svg.append(svgEl("path", { d: linePath, class: `line-${options.tone}` }));
+
+    const labelIndices = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+    for (const index of labelIndices) {
+      const text = svgEl("text", {
+        x: Math.min(width - margin.right, Math.max(margin.left, x(index))),
+        y: height - 7,
+        class: "axis-label",
+        "text-anchor": index === 0 ? "start" : index === points.length - 1 ? "end" : "middle",
+      });
+      text.textContent = points[index].label;
+      svg.append(text);
+    }
+
+    const last = points[points.length - 1];
+    svg.append(svgEl("circle", {
+      cx: x(points.length - 1), cy: y(last.value), r: 4, class: `end-dot-${options.tone}`,
+    }));
+
+    const crosshair = svgEl("line", {
+      y1: margin.top, y2: margin.top + plotH, class: "crosshair", visibility: "hidden",
+    });
+    const focusDot = svgEl("circle", { r: 5, class: `focus-dot-${options.tone}`, visibility: "hidden" });
+    svg.append(crosshair, focusDot);
+
+    const hit = svgEl("rect", {
+      x: margin.left, y: margin.top, width: plotW, height: plotH, class: "hit-area",
+    });
+    svg.append(hit);
+
+    const tip = document.createElement("div");
+    tip.className = "chart-tip";
+    tip.hidden = true;
+    container.append(svg, tip);
+
+    const move = (event) => {
+      const rect = svg.getBoundingClientRect();
+      const scale = width / rect.width;
+      const pointerX = (event.clientX - rect.left) * scale;
+      const index = Math.max(0, Math.min(points.length - 1, Math.round((pointerX - margin.left) / (plotW / (points.length - 1)))));
+      const point = points[index];
+      const px = x(index);
+      const py = y(point.value);
+      crosshair.setAttribute("x1", px);
+      crosshair.setAttribute("x2", px);
+      crosshair.setAttribute("visibility", "visible");
+      focusDot.setAttribute("cx", px);
+      focusDot.setAttribute("cy", py);
+      focusDot.setAttribute("visibility", "visible");
+      tip.innerHTML = `<span>${esc(point.label)}</span><strong>${esc(options.tip(point))}</strong>`;
+      tip.hidden = false;
+      const containerRect = container.getBoundingClientRect();
+      const left = (px / width) * containerRect.width;
+      const top = (py / height) * containerRect.height;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top - 10}px`;
+    };
+
+    const leave = () => {
+      crosshair.setAttribute("visibility", "hidden");
+      focusDot.setAttribute("visibility", "hidden");
+      tip.hidden = true;
+    };
+
+    hit.addEventListener("pointermove", move);
+    hit.addEventListener("pointerleave", leave);
+    hit.addEventListener("pointerdown", move);
+  }
+
+  function renderCharts() {
+    const sessions = [...(state.model.sessions ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const rpPoints = sessions
+      .filter((session) => typeof session.points === "number")
+      .map((session) => ({
+        label: fmtShortDate(session.at),
+        value: session.points,
+        tip: (point) => `${fmtInt(point.value)} RP`,
+      }));
+
+    const matches = [...filteredMatches()].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
+    const kdPoints = matches.map((match) => ({
+      label: fmtShortDate(match.endedAt),
+      value: matchKd(match),
+      tip: (point) => `${fmtNum(point.value)} K/D · ${match.mapLabel}`,
+    }));
+
+    state.chartData.rp = { points: rpPoints };
+    state.chartData.kd = { points: kdPoints };
+
+    if (rpPoints.length >= 2) {
+      const change = rpPoints[rpPoints.length - 1].value - rpPoints[0].value;
+      $("#rpChange").textContent = `${change >= 0 ? "+" : ""}${fmtInt(change)}`;
+      $("#rpChange").className = change >= 0 ? "trend-up" : "trend-down";
+      $("#rpRange").textContent = `${rpPoints.length} sessions · ${fmtInt(rpPoints[0].value)} → ${fmtInt(rpPoints[rpPoints.length - 1].value)} RP`;
+      $("#rpTable").innerHTML = `<table class="data-table">
+        <caption class="sr-only">Rank points by session</caption>
+        <thead><tr><th scope="col">Session</th><th scope="col">RP</th><th scope="col">Change</th></tr></thead>
+        <tbody>${rpPoints.map((point, index) => {
+          const delta = index === 0 ? null : point.value - rpPoints[index - 1].value;
+          return `<tr><td>${esc(point.label)}</td><td>${fmtInt(point.value)}</td><td>${delta === null ? "—" : `${delta >= 0 ? "+" : ""}${fmtInt(delta)}`}</td></tr>`;
+        }).join("")}</tbody>
+      </table>`;
+    } else {
+      $("#rpChange").textContent = "—";
+      $("#rpChange").className = "";
+      $("#rpRange").textContent = "No ranked sessions recorded";
+      $("#rpTable").innerHTML = "";
+    }
+
+    if (kdPoints.length > 0) {
+      const average = kdPoints.reduce((sum, point) => sum + point.value, 0) / kdPoints.length;
+      $("#kdLatest").textContent = fmtNum(kdPoints[kdPoints.length - 1].value);
+      $("#kdNote").textContent = `${kdPoints.length} matches · average ${fmtNum(average)}`;
+      $("#kdTable").innerHTML = `<table class="data-table">
+        <caption class="sr-only">K/D ratio by match</caption>
+        <thead><tr><th scope="col">Match</th><th scope="col">Map</th><th scope="col">K/D</th></tr></thead>
+        <tbody>${kdPoints.map((point, index) => `<tr><td>${esc(point.label)}</td><td>${esc(matches[index].mapLabel)}</td><td>${fmtNum(point.value)}</td></tr>`).join("")}</tbody>
+      </table>`;
+    } else {
+      $("#kdLatest").textContent = "—";
+      $("#kdNote").textContent = "No matches recorded";
+      $("#kdTable").innerHTML = "";
+    }
+
+    lineChart($("#rpChart"), {
+      id: "rp",
+      tone: "rp",
+      color: "var(--series-rp)",
+      points: rpPoints,
+      tick: (value) => fmtInt(value),
+      tip: (point) => `${fmtInt(point.value)} RP`,
+      aria: "Rank points over the season",
+      empty: "Play another ranked session to see the progression line.",
+    });
+
+    lineChart($("#kdChart"), {
+      id: "kd",
+      tone: "kd",
+      color: "var(--series-kd)",
+      points: kdPoints,
+      zeroFloor: true,
+      tick: (value) => fmtNum(value, 1),
+      tip: (point) => fmtNum(point.value),
+      aria: "K/D ratio by match",
+      empty: "Play another match to see a K/D trend.",
+    });
+
+    // Keep the table toggles pointing at the data that was just rebuilt.
+    syncTableToggles();
+  }
+
+  function syncTableToggles() {
+    document.querySelectorAll(".text-btn[data-table]").forEach((button) => {
+      const table = document.getElementById(button.dataset.table);
+      button.textContent = table && !table.hidden ? "Hide data" : "View data";
+      button.setAttribute("aria-expanded", String(Boolean(table && !table.hidden)));
+    });
+  }
+
+  /* ---- Last session ---- */
+
+  function renderSession() {
+    const groups = playSessions(filteredMatches());
+    const group = groups[groups.length - 1];
+    const stats = $("#sessionStats");
+    if (!group) {
+      $("#sessionWhen").textContent = "No matches in this view";
+      stats.innerHTML = `<div class="mini"><span>Nothing recorded</span><strong>—</strong><em>Adjust the filters</em></div>`;
+      return;
+    }
+
+    const totals = matchTotals(group);
+    const deltas = group.map((match) => match.delta).filter((delta) => typeof delta === "number");
+    const delta = deltas.length ? deltas.reduce((sum, value) => sum + value, 0) : null;
+    const maps = [...mapStats(group)].sort((a, b) => b.wr - a.wr || b.matches - a.matches);
+    const best = maps[0];
+    const worst = maps.length > 1 ? maps[maps.length - 1] : null;
+    const first = group[0];
+    const last = group[group.length - 1];
+    const range = `${fmtDateTime(first.endedAt)} – ${new Date(last.endedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+    $("#sessionWhen").textContent = range;
+
+    stats.innerHTML = `
+      <div class="mini"><span>Record</span><strong>${totals.wins}–${totals.losses}</strong><em>${totals.matches} matches</em></div>
+      <div class="mini"><span>RP change</span><strong class="${delta === null ? "" : delta >= 0 ? "trend-up" : "trend-down"}">${delta === null ? "—" : `${delta >= 0 ? "+" : ""}${fmtInt(delta)}`}</strong><em>${delta === null ? "no ranked deltas" : "this session"}</em></div>
+      <div class="mini"><span>K/D ratio</span><strong>${fmtNum(totals.kd)}</strong><em>${fmtInt(totals.kills)} / ${fmtInt(totals.deaths)}</em></div>
+      <div class="mini"><span>Win rate</span><strong>${fmtPct(totals.wr)}</strong><em>${totals.wins}W ${totals.losses}L</em></div>
+      <div class="mini"><span>Best map</span><strong>${best ? esc(best.label) : "—"}</strong><em>${best ? `${fmtPct(best.wr)} · ${best.matches} match${best.matches === 1 ? "" : "es"}` : ""}${worst ? ` · worst ${esc(worst.label)}` : ""}</em></div>`;
+  }
+
+  /* ---- Operators ---- */
+
+  function renderOperators() {
+    const columns = [
+      { title: "Attackers", side: "attacker" },
+      { title: "Defenders", side: "defender" },
+    ];
+    $("#operatorCols").innerHTML = columns.map((column) => {
+      const rows = state.model.operators
+        .filter((operator) => operator.side === column.side)
+        .sort((a, b) => b.rounds - a.rounds)
+        .slice(0, 3);
+      return `<div class="op-col"><h3>${column.title}</h3>${rows.length ? rows.map((operator) => {
+        const rounds = operator.rounds || operator.wins + operator.losses;
+        const wr = rounds > 0 ? (operator.wins / rounds) * 100 : 0;
+        const kd = operator.deaths > 0 ? operator.kills / operator.deaths : operator.kills;
+        return `<div class="op-row">
+          <span class="op-swatch" style="--op-color: ${safeColor(operator.color)}"></span>
+          <span class="op-name"><strong>${esc(operator.name)}</strong><small>${fmtInt(rounds)} rounds</small></span>
+          <span class="op-figure"><strong>${fmtPct(wr)}</strong><small>WR · ${fmtNum(kd)} K/D</small></span>
+        </div>`;
+      }).join("") : `<p class="panel-sub">No operator rounds recorded.</p>`}</div>`;
+    }).join("");
+  }
+
+  /* ---- Maps ---- */
+
+  function renderMaps() {
+    const rows = [...mapStats(filteredMatches())]
+      .sort((a, b) => b.matches - a.matches || b.wr - a.wr)
+      .slice(0, 6);
+    $("#mapsNote").textContent = `${filteredMatches().length} matches`;
+    $("#mapRows").innerHTML = rows.length ? rows.map((row) => `<div class="map-row">
+      <div class="map-name"><strong>${esc(row.label)}</strong><small>${row.matches} match${row.matches === 1 ? "" : "es"} · ${row.wins}W ${row.losses}L</small></div>
+      <div class="wr-track" aria-hidden="true"><span style="width: ${Math.max(0, Math.min(100, row.wr)).toFixed(1)}%"></span></div>
+      <div class="map-figure">${fmtPct(row.wr)}<small>${fmtNum(row.kd)} K/D</small></div>
+    </div>`).join("") : `<p class="panel-sub">No matches for this filter.</p>`;
+  }
+
+  /* ---- Matches table ---- */
+
+  function renderMatches() {
+    const matches = filteredMatches();
+    $("#matchesNote").textContent = `${matches.length} most recent`;
+    $("#matchRows").innerHTML = matches.length ? matches.map((match) => {
+      const letter = match.outcome === "win" ? "W" : match.outcome === "loss" ? "L" : "A";
+      const delta = typeof match.delta === "number" ? match.delta : null;
+      return `<tr>
+        <td><span class="result ${esc(match.outcome)}" title="${esc(match.outcome)}">${letter}</span></td>
+        <td class="match-map"><strong>${esc(match.mapLabel)}</strong><small>${esc(match.modeLabel)}</small></td>
+        <td>${match.own}–${match.other}</td>
+        <td>${match.kills}</td>
+        <td>${match.deaths}</td>
+        <td>${fmtNum(matchKd(match))}</td>
+        <td class="${delta === null ? "" : delta >= 0 ? "delta-pos" : "delta-neg"}">${delta === null ? "—" : `${delta >= 0 ? "+" : ""}${delta}`}</td>
+        <td>${esc(fmtDateTime(match.endedAt))}</td>
+      </tr>`;
+    }).join("") : `<tr><td colspan="8" style="text-align:center; color: var(--faint); padding: 20px;">No matches for this filter.</td></tr>`;
+  }
+
+  /* ---- Footer / status ---- */
+
+  function renderStatus() {
+    const pill = $("#sourcePill");
+    if (state.connected && state.model.source === "live") {
+      pill.textContent = "Live proxy";
+      pill.dataset.state = "live";
+      $("#footerNote").textContent = `Live from ${state.base.replace(/^https?:\/\//, "")} · read-only proxy`;
+      $("#updatedAt").textContent = state.loadedAt ? `Updated ${new Date(state.loadedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "Live";
+      $("#demoChip").hidden = true;
+    } else if (state.connected) {
+      pill.textContent = "Proxy connected";
+      pill.dataset.state = "live";
+      $("#updatedAt").textContent = "Proxy connected · search a player";
+    } else {
+      pill.textContent = "Sample data";
+      pill.dataset.state = "demo";
+      $("#footerNote").textContent = "Sample data shaped like the stats.cc API. Connect a proxy for live stats.";
+      $("#updatedAt").textContent = "Sample data · API shape";
+      $("#demoChip").hidden = false;
+    }
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderFilters();
+    renderKpis();
+    renderCharts();
+    renderSession();
+    renderOperators();
+    renderMaps();
+    renderMatches();
+    renderStatus();
+  }
+
+  /* ---- Local watchlist ---- */
+
+  const WATCH_KEY = "siegetracker:watchlist";
+  function watchKey() {
+    return `${state.model.platform}:${String(state.model.name).toLowerCase()}`;
+  }
+  function readWatchlist() {
+    try {
+      const raw = localStorage.getItem(WATCH_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+  }
+  function updateWatchButton() {
+    const button = $("#watchBtn");
+    let watching = false;
+    try { watching = readWatchlist().includes(watchKey()); } catch { watching = false; }
+    button.textContent = watching ? "Watching" : "Track player";
+    button.setAttribute("aria-pressed", String(watching));
+  }
+  $("#watchBtn").addEventListener("click", () => {
+    const list = readWatchlist();
+    const key = watchKey();
+    const index = list.indexOf(key);
+    if (index >= 0) {
+      list.splice(index, 1);
+      toast(`Removed ${state.model.name} from your watchlist.`);
+    } else {
+      list.push(key);
+      toast(`Added ${state.model.name} to your watchlist on this device.`);
+    }
+    try { localStorage.setItem(WATCH_KEY, JSON.stringify(list)); } catch { /* storage unavailable */ }
+    updateWatchButton();
+  });
+
+  /* ---- Copy summary ---- */
+
+  $("#exportBtn").addEventListener("click", async () => {
+    const current = season();
+    const totals = current?.records?.[state.playlist];
+    const text = totals
+      ? `${state.model.name} · ${current.label} · ${state.model.playlistLabels?.[state.playlist] ?? state.playlist}: ${totals.matches} matches, ${fmtPct(totals.wr)} win rate, ${fmtNum(totals.kd)} K/D, ${fmtInt(totals.kills)} kills.`
+      : `${state.model.name} · no season record.`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Summary copied to the clipboard.");
+    } catch {
+      toast("Clipboard is blocked here. Select the text in the dashboard instead.");
+    }
+  });
+
+  /* ---- Filters & tables ---- */
+
+  $("#seasonSelect").addEventListener("change", (event) => {
+    state.season = event.target.value;
+    const records = season()?.records ?? {};
+    if (!records[state.playlist]) {
+      state.playlist = records.ranked ? "ranked" : Object.keys(records)[0] ?? "all";
+    }
+    renderAll();
+  });
+
+  $("#playlistSelect").addEventListener("change", (event) => {
+    state.playlist = event.target.value;
+    renderAll();
+  });
+
+  $("#mapSelect").addEventListener("change", (event) => {
+    state.map = event.target.value;
+    renderAll();
+  });
+
+  document.addEventListener("click", (event) => {
+    const toggle = event.target.closest(".text-btn[data-table]");
+    if (!toggle) return;
+    const table = document.getElementById(toggle.dataset.table);
+    if (!table) return;
+    table.hidden = !table.hidden;
+    toggle.textContent = table.hidden ? "View data" : "Hide data";
+    toggle.setAttribute("aria-expanded", String(!table.hidden));
+  });
+
+  /* ---- Theme ---- */
+
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  function resolvedTheme() {
+    const chosen = document.documentElement.dataset.theme;
+    if (chosen === "light" || chosen === "dark") return chosen;
+    return darkQuery.matches ? "dark" : "light";
+  }
+  function updateThemeButton() {
+    const button = $("#themeBtn");
+    const dark = resolvedTheme() === "dark";
+    button.classList.toggle("is-dark", dark);
+    button.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+    button.title = button.getAttribute("aria-label");
+  }
+  try {
+    const stored = localStorage.getItem("siegetracker:theme");
+    if (stored === "light" || stored === "dark") document.documentElement.dataset.theme = stored;
+  } catch { /* storage unavailable */ }
+  $("#themeBtn").addEventListener("click", () => {
+    const next = resolvedTheme() === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("siegetracker:theme", next); } catch { /* storage unavailable */ }
+    updateThemeButton();
+  });
+  darkQuery.addEventListener?.("change", updateThemeButton);
+  updateThemeButton();
+
+  /* ---- Live proxy ---- */
+
+  async function fetchJson(base, path, timeout = 12000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(base + path, {
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      let body = null;
+      try { body = text ? JSON.parse(text) : null; } catch { throw new Error("The proxy returned a non-JSON response."); }
+      if (!response.ok) throw new Error(body?.message || `${response.status} ${response.statusText}`);
+      return body;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function setConnectStatus(message, isError = false) {
+    const element = $("#connectStatus");
+    element.textContent = message;
+    element.classList.toggle("error", isError);
+  }
+
+  function explainFetchError(error) {
+    if (error?.name === "AbortError") return "The proxy did not answer in time.";
+    if (error instanceof TypeError && window.location.protocol === "https:") {
+      return "The browser blocked this request. This preview runs over HTTPS, so it cannot call an http:// proxy. Host the page over HTTP or use an HTTPS proxy.";
+    }
+    return error?.message || "Could not reach the proxy.";
+  }
+
+  $("#connectBtn").addEventListener("click", () => {
+    const panel = $("#connectPanel");
+    panel.hidden = !panel.hidden;
+    $("#connectBtn").setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) $("#proxyUrl").focus();
+  });
+
+  $("#connectForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const base = $("#proxyUrl").value.trim().replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(base)) {
+      setConnectStatus("Enter a proxy URL that starts with http:// or https://", true);
+      return;
+    }
+    setConnectStatus("Checking the proxy…");
+    try {
+      const health = await fetchJson(base, "/api/health", 8000);
+      if (!health?.ok) throw new Error("The proxy health check failed.");
+      let config = null;
+      try { config = await fetchJson(base, "/api/config"); } catch { config = null; }
+      state.base = base;
+      state.config = config;
+      state.connected = true;
+      setConnectStatus("Connected. Search a player to load live stats.");
+      try { localStorage.setItem("siegetracker:proxy", base); } catch { /* storage unavailable */ }
+      toast("Proxy connected.");
+      renderStatus();
+      const name = $("#searchInput").value.trim();
+      if (name) await loadLiveProfile(name);
+    } catch (error) {
+      state.connected = false;
+      setConnectStatus(explainFetchError(error), true);
+    }
+  });
+
+  /* ---- Live model ---- */
+
+  function playlistModeSlugs(playlist) {
+    if (playlist === "all") return null;
+    if (playlist === "ranked") return ["ranked-bomb"];
+    if (playlist === "ranked-solo") return ["ranked-solo-bomb"];
+    if (playlist === "unranked") return ["unranked-bomb"];
+    return null;
+  }
+
+  function aggregateModes(records) {
+    let matches = 0, wins = 0, losses = 0, kills = 0, deaths = 0, kpm = 0;
+    for (const record of records) {
+      matches += record.matches ?? 0;
+      wins += record.wins ?? 0;
+      losses += record.losses ?? 0;
+      kills += record.kills ?? 0;
+      deaths += record.deaths ?? 0;
+      kpm += (record.kpm ?? 0) * (record.matches ?? 0);
+    }
+    return {
+      matches, wins, losses, kills, deaths,
+      wr: wins + losses > 0 ? (wins / (wins + losses)) * 100 : 0,
+      kd: deaths > 0 ? kills / deaths : kills,
+      kpm: matches > 0 ? kpm / matches : 0,
+    };
+  }
+
+  function buildLiveModel(profile, matches, operators, sessions, config, platform) {
+    const mapLabel = (slug) => config?.maps?.[slug]?.display ?? prettify(slug);
+    const rankLabel = (slug) => config?.ranks?.[slug]?.display ?? prettify(slug);
+    const seasonMeta = config?.seasons ?? {};
+    const playlistDefs = [
+      { slug: "all", label: "All playlists" },
+      { slug: "ranked", label: "Ranked" },
+      { slug: "ranked-solo", label: "Ranked Solo/Duo" },
+      { slug: "quick-match", label: "Quick Match" },
+      { slug: "unranked", label: "Unranked" },
+    ];
+    const playlistLabels = Object.fromEntries(playlistDefs.map((entry) => [entry.slug, entry.label]));
+
+    const slugs = new Set([
+      ...Object.keys(profile.ranked_season_records ?? {}),
+      ...Object.keys(profile.ranked_solo_season_records ?? {}),
+      ...Object.keys(profile.season_mode_records ?? {}),
+    ]);
+    const currentSeason = config?.constants?.slugs?.current_season ?? [...slugs][0] ?? "";
+    if (currentSeason) slugs.add(currentSeason);
+
+    const seasons = [...slugs].map((slug) => {
+      const modeRecords = profile.season_mode_records?.[slug] ?? {};
+      const records = {};
+      for (const definition of playlistDefs) {
+        const modes = definition.slug === "all"
+          ? Object.keys(modeRecords)
+          : (playlistModeSlugs(definition.slug) ?? Object.keys(modeRecords).filter((mode) => mode.startsWith(`${definition.slug}-`)))
+              .filter((mode) => modeRecords[mode]);
+        if (modes.length === 0) continue;
+        records[definition.slug] = aggregateModes(modes.map((mode) => modeRecords[mode]));
+      }
+      const toRank = (raw) => raw ? {
+        label: rankLabel(raw.rank),
+        rp: raw.rank_points ?? 0,
+        peak: rankLabel(raw.max_rank),
+        peakRp: raw.max_rank_points ?? 0,
+      } : null;
+      const ranked = toRank(profile.ranked_season_records?.[slug]);
+      const solo = toRank(profile.ranked_solo_season_records?.[slug]);
+      return {
+        slug,
+        label: seasonMeta[slug]?.display ?? prettify(slug),
+        startedAt: Date.parse(seasonMeta[slug]?.started_at ?? "") || 0,
+        records,
+        ranks: { all: ranked ?? solo, ranked, "ranked-solo": solo },
+      };
+    }).sort((a, b) => b.startedAt - a.startedAt);
+
+    const normalizedMatches = (matches ?? []).map((match) => {
+      const summary = match.player_summary ?? {};
+      const team = summary.team ?? 0;
+      const scores = match.scores ?? [0, 0];
+      const own = team === 1 ? scores[1] : scores[0];
+      const other = team === 1 ? scores[0] : scores[1];
+      const rawDelta = match.ranked_session?.rank_points_delta ?? match.ranked_solo_session?.rank_points_delta ?? null;
+      return {
+        id: match.id,
+        map: match.map,
+        mapLabel: mapLabel(match.map),
+        playlist: match.playlist,
+        mode: match.mode,
+        modeLabel: match.mode ? (config?.modes?.[match.mode]?.display ?? prettify(match.mode)) : "—",
+        outcome: summary.outcome ?? "played",
+        kills: summary.kills ?? 0,
+        deaths: summary.deaths ?? 0,
+        own: own ?? 0,
+        other: other ?? 0,
+        delta: typeof rawDelta === "number" ? rawDelta : null,
+        endedAt: match.ended_at,
+      };
+    });
+
+    const normalizedOperators = (operators ?? []).map((operator) => {
+      const meta = config?.operators?.[operator.operator] ?? {};
+      return {
+        slug: operator.operator,
+        name: meta.display ?? prettify(operator.operator),
+        side: meta.side ?? null,
+        color: safeColor(meta.color),
+        rounds: operator.rounds_played ?? (operator.wins + operator.losses),
+        wins: operator.wins ?? 0,
+        losses: operator.losses ?? 0,
+        kills: operator.kills ?? 0,
+        deaths: operator.deaths ?? 0,
+        headshots: operator.headshots ?? 0,
+      };
+    });
+
+    const normalizedSessions = (sessions ?? [])
+      .filter((session) => typeof session.rank_points === "number")
+      .map((session) => ({
+        at: session.created_at,
+        points: session.rank_points,
+        delta: session.rank_points_delta ?? null,
+        wins: session.wins ?? 0,
+        losses: session.losses ?? 0,
+      }));
+
+    return {
+      source: "live",
+      name: profile.username ?? "Unknown player",
+      platform,
+      platformLabel: config?.platforms?.[platform]?.display ?? prettify(platform),
+      level: profile.level ?? 0,
+      hs: profile.hs ?? 0,
+      lastPlayed: profile.last_played_at ?? profile.updated_at ?? null,
+      currentSeason: currentSeason || seasons[0]?.slug || "",
+      seasons,
+      matches: normalizedMatches,
+      operators: normalizedOperators,
+      sessions: normalizedSessions,
+      playlists: playlistDefs,
+      playlistLabels,
+    };
+  }
+
+  async function loadLiveProfile(username) {
+    if (!state.base) {
+      toast("Connect a proxy before searching for a live player.");
+      return;
+    }
+    const platform = $("#platformSelect").value;
+    setConnectStatus(`Loading ${username}…`);
+    try {
+      const profile = await fetchJson(state.base, `/api/profile/${encodeURIComponent(platform)}/${encodeURIComponent(username)}`);
+      const [matches, operators, sessions] = await Promise.all([
+        fetchJson(state.base, `/api/profile/${encodeURIComponent(profile.id)}/matches?limit=20`).catch(() => []),
+        fetchJson(state.base, `/api/profile/${encodeURIComponent(profile.id)}/operators`).catch(() => []),
+        fetchJson(state.base, `/api/profile/${encodeURIComponent(profile.id)}/sessions?playlist=ranked`).catch(() => []),
+      ]);
+      const config = state.config ?? await fetchJson(state.base, "/api/config").catch(() => null);
+      state.config = config;
+      state.model = buildLiveModel(profile, matches, operators, sessions, config, platform);
+      state.season = state.model.currentSeason || state.model.seasons[0]?.slug || "";
+      const records = season()?.records ?? {};
+      state.playlist = records.ranked ? "ranked" : records.all ? "all" : Object.keys(records)[0] ?? "ranked";
+      state.map = "all";
+      state.loadedAt = Date.now();
+      state.connected = true;
+      renderAll();
+      setConnectStatus(`Loaded ${state.model.name}.`);
+      toast(`Loaded ${state.model.name}.`);
+      $("#searchInput").value = state.model.name;
+      try { localStorage.setItem("siegetracker:last-player", JSON.stringify({ username: state.model.name, platform })); } catch { /* storage unavailable */ }
+    } catch (error) {
+      setConnectStatus(explainFetchError(error), true);
+      toast(explainFetchError(error));
+    }
+  }
+
+  $("#searchForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const username = $("#searchInput").value.trim();
+    if (!username) return;
+    if (!state.connected || !state.base) {
+      toast("Sample mode. Open the connect panel and add a proxy to search live players.");
+      return;
+    }
+    loadLiveProfile(username);
+  });
+
+  $("#refreshBtn").addEventListener("click", () => {
+    if (state.model.source === "live" && state.base) {
+      loadLiveProfile(state.model.name);
+    } else {
+      toast("Sample data is static. Connect a proxy for live refresh.");
+    }
+  });
+
+  /* ---- Scroll spy ---- */
+
+  const navLinks = [...document.querySelectorAll(".nav-link")];
+  const sections = navLinks
+    .map((link) => document.querySelector(link.getAttribute("href")))
+    .filter(Boolean);
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const id = `#${entry.target.id}`;
+        navLinks.forEach((link) => link.classList.toggle("active", link.getAttribute("href") === id));
+      }
+    }, { rootMargin: "-40% 0px -55% 0px", threshold: 0 });
+    sections.forEach((section) => observer.observe(section));
+  }
+
+  /* ---- Initial render ---- */
+
+  try {
+    const storedProxy = localStorage.getItem("siegetracker:proxy");
+    if (storedProxy) $("#proxyUrl").value = storedProxy;
+  } catch { /* storage unavailable */ }
+
+  renderAll();
+
+  let resizeTimer;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => renderCharts(), 160);
+  });
+</script>
+</body>
+</html>

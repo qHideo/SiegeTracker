@@ -2068,13 +2068,15 @@
     if (state.connected && state.model.source === "live") {
       pill.textContent = "Live proxy";
       pill.dataset.state = "live";
-      $("#footerNote").textContent = `Live from ${state.base.replace(/^https?:\/\//, "")} · read-only proxy`;
+      const host = state.base ? state.base.replace(/^https?:\/\//, "") : location.host;
+      $("#footerNote").textContent = `Live from ${host} · read-only proxy`;
       $("#updatedAt").textContent = state.loadedAt ? `Updated ${new Date(state.loadedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "Live";
       $("#demoChip").hidden = true;
     } else if (state.connected) {
       pill.textContent = "Proxy connected";
       pill.dataset.state = "live";
       $("#updatedAt").textContent = "Proxy connected · search a player";
+      $("#footerNote").textContent = "Proxy connected. Search a player for live stats.";
     } else {
       pill.textContent = "Sample data";
       pill.dataset.state = "demo";
@@ -2421,7 +2423,7 @@
   }
 
   async function loadLiveProfile(username) {
-    if (!state.base) {
+    if (!state.connected) {
       toast("Connect a proxy before searching for a live player.");
       return;
     }
@@ -2458,7 +2460,7 @@
     event.preventDefault();
     const username = $("#searchInput").value.trim();
     if (!username) return;
-    if (!state.connected || !state.base) {
+    if (!state.connected) {
       toast("Sample mode. Open the connect panel and add a proxy to search live players.");
       return;
     }
@@ -2466,7 +2468,7 @@
   });
 
   $("#refreshBtn").addEventListener("click", () => {
-    if (state.model.source === "live" && state.base) {
+    if (state.model.source === "live" && state.connected) {
       loadLiveProfile(state.model.name);
     } else {
       toast("Sample data is static. Connect a proxy for live refresh.");
@@ -2498,6 +2500,24 @@
   } catch { /* storage unavailable */ }
 
   renderAll();
+
+  async function connectSameOrigin() {
+    if (location.protocol !== "http:" && location.protocol !== "https:") return;
+    try {
+      const health = await fetchJson("", "/api/health", 4000);
+      if (!health?.ok) return;
+      state.base = "";
+      state.connected = true;
+      state.config = await fetchJson("", "/api/config").catch(() => null);
+      $("#proxyUrl").value = location.origin;
+      setConnectStatus("Connected to this site's proxy. Search a player to load live stats.");
+      renderStatus();
+    } catch {
+      // The page is hosted without a proxy: the sample dashboard stays.
+    }
+  }
+
+  void connectSameOrigin();
 
   let resizeTimer;
   window.addEventListener("resize", () => {

@@ -1770,7 +1770,7 @@
     const pad = (max - min) * 0.12;
     min -= pad;
     max += pad;
-    if (options.zeroFloor && min < 0) min = 0;
+    if (min < 0) min = 0;
 
     const x = (index) => margin.left + (index * plotW) / (points.length - 1);
     const y = (value) => margin.top + plotH - ((value - min) / (max - min)) * plotH;
@@ -1883,7 +1883,7 @@
   function renderCharts() {
     const sessions = [...(state.model.sessions ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const rpPoints = sessions
-      .filter((session) => typeof session.points === "number")
+      .filter((session) => typeof session.points === "number" && session.points > 0)
       .map((session) => ({
         label: fmtShortDate(session.at),
         value: session.points,

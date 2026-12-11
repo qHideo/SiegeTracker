@@ -628,7 +628,7 @@ function trendChart(values: number[], tone: "rp" | "kd"): string {
 function rpPanel(): string {
   const points = sortedSessions(bundle?.sessions ?? []).filter(
     (session): session is Session & { rank_points: number } =>
-      typeof session.rank_points === "number",
+      typeof session.rank_points === "number" && session.rank_points > 0,
   );
   if (points.length < 2) {
     return `<div class="panel">
